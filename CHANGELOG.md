@@ -6,6 +6,14 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.81.0-fork.37] - 2026-11-28
+
+### Changed
+
+- Fork-only release. The Android app no longer refreshes the servers in the background.
+  Notifications still come over UnifiedPush (ntfy). Before, the app connected to every server
+  each 15 minutes, and some runs kept the phone awake for 30 minutes.
+
 ## [0.81.0-fork.36] - 2026-11-28
 
 ### Changed

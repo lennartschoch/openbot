@@ -7,6 +7,14 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.81.0-fork.37] - 2026-11-28
+
+### Changed
+
+- The Android app no longer refreshes the servers in the background. Notifications still come
+  over UnifiedPush (ntfy). Before, the app connected to every server each 15 minutes, and some
+  runs kept the phone awake for 30 minutes. The app now loads the servers when you open it.
+
 ## [0.81.0-fork.36] - 2026-11-28
 
 ### Changed
