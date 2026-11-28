@@ -193,6 +193,13 @@ release can report where it came from. Resolve conflicts by hand, then run
   the unchanged AAR). `scripts/fork/strip-google.mjs` deletes the `publication` block from both and
   removes their `local-maven-repo`, which makes them Gradle projects. If an Expo bump adds another
   module that must be edited or flagged, it needs the same treatment.
+- **No background refresh on Android.** `FORK_BACKGROUND_REFRESH_ENABLED = false` in
+  `apps/mobile/src/features/background-refresh/background-refresh-native.android.ts`. Notifications
+  come over UnifiedPush (ntfy), so upstream's `expo-background-task` refresh only warmed the
+  workspace cache. It connected to every server each 15 minutes, and some runs held the phone awake
+  for 30 minutes. With the switch off, `install` removes the WorkManager task that an earlier release
+  registered, and the app loads the servers when it opens. Keep `expo-background-task` installed:
+  that removal needs it. iOS is unchanged.
 - **No analytics or telemetry leaves the app.** Four switches carry it, and a merge must keep all
   four: `FORK_ANALYTICS_ENABLED = false` in `apps/mobile/src/features/analytics/mobile-analytics.ts`,
   `FORK_FAILURE_REPORTS_ENABLED = false` in `apps/mobile/src/features/analytics/failure-reports.ts`

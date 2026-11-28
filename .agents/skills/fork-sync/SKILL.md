@@ -49,6 +49,9 @@ Never force-push `main`. Never cut a second release for one upstream tag.
      `group.com.lennartschoch.openbot`.
    - `apps/mobile/modules/quick-actions/.../QuickActionsModule.kt` — the action
      names use `com.lennartschoch.openbot`.
+   - `apps/mobile/src/features/background-refresh/background-refresh-native.android.ts`
+     — `FORK_BACKGROUND_REFRESH_ENABLED = false` and the removal of the old
+     WorkManager task.
    - `account/` — the drop-in account service. Upstream `apps/auth-api` stays
      unmodified only for merges.
    - `FORK.md`, `README.md` (the fork note), `.fork/state.json`,
