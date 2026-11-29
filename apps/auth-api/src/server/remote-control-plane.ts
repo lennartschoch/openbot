@@ -85,7 +85,7 @@ import {
 import { decodeBase64Url, hmacSha256, importHmacSha256Key, randomToken, sha256 } from "./crypto";
 import { CUSTOM_SERVER_OFFER_COLUMNS, type CustomServerOfferRow, customServerPayment } from "./custom-server-offers";
 import type { GitHubInstallationTokensError, GitHubRepositoryRoute } from "./github-installation-tokens";
-import { replicaD1 } from "./observed-d1";
+import { primaryD1, replicaD1 } from "./observed-d1";
 import { PERSISTENT_SESSION_EXPIRES_AT } from "./session-policy";
 import { CHECKOUT_LIFETIME_SECONDS } from "./stripe-client";
 import type { AuthUser, WorkerBindings } from "./types";
@@ -239,6 +239,23 @@ function remoteCall<A>(operation: () => Promise<A>): Effect.Effect<A, RemoteFail
   });
 }
 
+type RemoteReads = "request" | "replica" | "primary";
+
+function readsFrom(database: D1Database, reads: RemoteReads): D1Database {
+  if (reads === "replica") return replicaD1(database);
+  if (reads === "primary") return primaryD1(database);
+  return database;
+}
+
+function machineTokenMatches(host: RemoteHostRow, providedHash: string): boolean {
+  const expected = host.machine_token_hash ?? "";
+  let difference = expected.length ^ providedHash.length;
+  for (let index = 0; index < providedHash.length; index += 1) {
+    difference |= expected.charCodeAt(index) ^ providedHash.charCodeAt(index);
+  }
+  return expected !== "" && difference === 0;
+}
+
 export interface SqlCondition {
   sql: string;
   binds: unknown[];
@@ -351,6 +368,54 @@ export type RemoteResumeClaims = Pick<
   RemoteTicketClaims,
   "sessionId" | "hostId" | "userId" | "membershipId" | "role" | "authEpoch" | "sessionExpiresAt"
 >;
+
+export const REMOTE_RESUME_BATCH_LIMIT = 100;
+
+type RemoteResumeHostRow = Pick<RemoteHostRow, "host_id" | "owner_user_id" | "auth_epoch">;
+
+function resumeClaimsLive(claims: RemoteResumeClaims, now: number): boolean {
+  return claims.sessionExpiresAt * 1_000 > now && Number.isSafeInteger(claims.authEpoch);
+}
+
+function hostResumeClaimsMatch(claims: RemoteResumeClaims, host: RemoteResumeHostRow | undefined): boolean {
+  return Boolean(
+    host &&
+      claims.sessionId === `host-${host.host_id}` &&
+      claims.userId === host.owner_user_id &&
+      claims.membershipId === `${host.host_id}:host` &&
+      claims.authEpoch === host.auth_epoch,
+  );
+}
+
+function sessionResumeClaimsMatch(
+  claims: RemoteResumeClaims,
+  session: RemoteSessionRow | null | undefined,
+  now: number,
+): boolean {
+  return Boolean(
+    session &&
+      !session.ended_at &&
+      session.expires_at > now &&
+      session.status === "active" &&
+      session.host_id === claims.hostId &&
+      session.user_id === claims.userId &&
+      session.membership_id === claims.membershipId &&
+      session.role === claims.role &&
+      session.auth_epoch === claims.authEpoch &&
+      Math.floor(session.expires_at / 1_000) === claims.sessionExpiresAt,
+  );
+}
+
+const RESUME_SESSION_COLUMNS = `s.session_id, s.expires_at, s.ended_at, m.membership_id, m.host_id, m.user_id, m.role,
+                m.status, h.auth_epoch
+           FROM remote_sessions s
+           JOIN remote_memberships m ON m.membership_id = s.membership_id
+           JOIN remote_hosts h ON h.host_id = s.host_id`;
+
+const RESUME_SESSION_ACTIVE = `(s.auth_session_hash IS NULL OR EXISTS(
+            SELECT 1 FROM auth_sessions a WHERE a.token_hash = s.auth_session_hash
+              AND a.user_id = s.user_id AND a.revoked_at IS NULL AND a.expires_at > ?
+          ))`;
 
 interface RemoteInviteRow {
   invite_id: string;
@@ -2432,45 +2497,68 @@ export class RemoteControlPlane {
     ): Effect.fn.Return<boolean, RemoteFailure, RemoteDependencies> {
       const dependencies = yield* RemoteDependencies;
       const now = dependencies.now();
-      if (claims.sessionExpiresAt * 1_000 <= now || !Number.isSafeInteger(claims.authEpoch)) return false;
+      if (!resumeClaimsLive(claims, now)) return false;
       if (claims.role === "host") {
         const host = yield* this.#host(claims.hostId);
-        return Boolean(
-          host &&
-            claims.sessionId === `host-${host.host_id}` &&
-            claims.userId === host.owner_user_id &&
-            claims.membershipId === `${host.host_id}:host` &&
-            claims.authEpoch === host.auth_epoch,
-        );
+        return hostResumeClaimsMatch(claims, host ?? undefined);
       }
       const session = yield* remoteCall(() =>
         dependencies.database
-          .prepare(
-            `SELECT s.session_id, s.expires_at, s.ended_at, m.membership_id, m.host_id, m.user_id, m.role, m.status,
-                h.auth_epoch
-           FROM remote_sessions s
-           JOIN remote_memberships m ON m.membership_id = s.membership_id
-           JOIN remote_hosts h ON h.host_id = s.host_id
-          WHERE s.session_id = ? AND (s.auth_session_hash IS NULL OR EXISTS(
-            SELECT 1 FROM auth_sessions a WHERE a.token_hash = s.auth_session_hash
-              AND a.user_id = s.user_id AND a.revoked_at IS NULL AND a.expires_at > ?
-          )) LIMIT 1`,
-          )
+          .prepare(`SELECT ${RESUME_SESSION_COLUMNS} WHERE s.session_id = ? AND ${RESUME_SESSION_ACTIVE} LIMIT 1`)
           .bind(claims.sessionId, now)
           .first<RemoteSessionRow>(),
       );
-      return Boolean(
-        session &&
-          !session.ended_at &&
-          session.expires_at > now &&
-          session.status === "active" &&
-          session.host_id === claims.hostId &&
-          session.user_id === claims.userId &&
-          session.membership_id === claims.membershipId &&
-          session.role === claims.role &&
-          session.auth_epoch === claims.authEpoch &&
-          Math.floor(session.expires_at / 1_000) === claims.sessionExpiresAt,
+      return sessionResumeClaimsMatch(claims, session, now);
+    },
+    (operation) => operation.pipe(Effect.provide(this.#layer)),
+  ).bind(this);
+
+  readonly validateResumeClaimsBatch = Effect.fn("RemoteControlPlane.validateResumeClaimsBatch")(
+    function* (
+      this: RemoteControlPlane,
+      batch: readonly RemoteResumeClaims[],
+    ): Effect.fn.Return<boolean[], RemoteFailure, RemoteDependencies> {
+      const dependencies = yield* RemoteDependencies;
+      const now = dependencies.now();
+      const live = batch.filter((claims) => resumeClaimsLive(claims, now));
+      const hostIds = [...new Set(live.filter((claims) => claims.role === "host").map((claims) => claims.hostId))];
+      const sessionIds = [
+        ...new Set(live.filter((claims) => claims.role !== "host").map((claims) => claims.sessionId)),
+      ];
+      const [hostRows, sessionRows] = yield* Effect.all(
+        [
+          hostIds.length === 0
+            ? Effect.succeed([])
+            : remoteCall(() =>
+                dependencies.database
+                  .prepare(
+                    `SELECT host_id, owner_user_id, auth_epoch FROM remote_hosts
+                      WHERE host_id IN (SELECT value FROM json_each(?))`,
+                  )
+                  .bind(JSON.stringify(hostIds))
+                  .all<RemoteResumeHostRow>(),
+              ).pipe(Effect.map((result) => result.results)),
+          sessionIds.length === 0
+            ? Effect.succeed([])
+            : remoteCall(() =>
+                dependencies.database
+                  .prepare(
+                    `SELECT ${RESUME_SESSION_COLUMNS}
+                      WHERE s.session_id IN (SELECT value FROM json_each(?)) AND ${RESUME_SESSION_ACTIVE}`,
+                  )
+                  .bind(JSON.stringify(sessionIds), now)
+                  .all<RemoteSessionRow>(),
+              ).pipe(Effect.map((result) => result.results)),
+        ],
+        { concurrency: "unbounded" },
       );
+      const hosts = new Map(hostRows.map((row) => [row.host_id, row]));
+      const sessions = new Map(sessionRows.map((row) => [row.session_id, row]));
+      return batch.map((claims) => {
+        if (!resumeClaimsLive(claims, now)) return false;
+        if (claims.role === "host") return hostResumeClaimsMatch(claims, hosts.get(claims.hostId));
+        return sessionResumeClaimsMatch(claims, sessions.get(claims.sessionId), now);
+      });
     },
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
@@ -2796,7 +2884,7 @@ export class RemoteControlPlane {
       if (!signer) {
         return yield* new RemoteControlPlaneError(503, "slack_not_configured", "Slack routing is not configured.");
       }
-      yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const rows = yield* remoteCall(() =>
         dependencies.database
           .prepare(
@@ -2931,7 +3019,7 @@ export class RemoteControlPlane {
       machineToken: string,
     ): Effect.fn.Return<{ homes: RemoteSignalHome[] }, RemoteFailure, RemoteDependencies> {
       const dependencies = yield* RemoteDependencies;
-      yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const signal = dependencies.signal;
       if (!signal) return yield* remoteSignalNotConfigured();
       return { homes: [...signal.homes].map(([id, url]) => ({ id, url })) };
@@ -2946,15 +3034,16 @@ export class RemoteControlPlane {
       machineToken: string,
     ): Effect.fn.Return<{ ticket: string; routes: string[] }, RemoteFailure, RemoteDependencies> {
       const dependencies = yield* RemoteDependencies;
-      const host = yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const rows = yield* remoteCall(() =>
         dependencies.database
           .prepare(
             `SELECT route_id, connected_at FROM webhook_routes
-             WHERE host_id = ? AND account_id = ? AND revoked_at IS NULL
+             WHERE host_id = ? AND revoked_at IS NULL
+               AND account_id = (SELECT owner_user_id FROM remote_hosts WHERE host_id = ?)
              ORDER BY connected_at DESC LIMIT ?`,
           )
-          .bind(hostId, host.owner_user_id, WEBHOOK_ROUTES_LIMIT)
+          .bind(hostId, hostId, WEBHOOK_ROUTES_LIMIT)
           .all<{ route_id: string; connected_at: number }>(),
       );
       const routes = rows.results.map((row) => ({ id: row.route_id, linkedAt: row.connected_at }));
@@ -2978,7 +3067,7 @@ export class RemoteControlPlane {
       RemoteDependencies
     > {
       const dependencies = yield* RemoteDependencies;
-      yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const routes = yield* repositories;
       return {
         ticket: yield* dependencies.signer.issueGitHubRoute({ hostId, repositories: routes, now: dependencies.now() }),
@@ -3084,7 +3173,7 @@ export class RemoteControlPlane {
       if (!signer) {
         return yield* new RemoteControlPlaneError(503, "discord_not_configured", "Discord routing is not configured.");
       }
-      yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const rows = yield* remoteCall(() =>
         dependencies.database
           .prepare(
@@ -3338,7 +3427,7 @@ export class RemoteControlPlane {
       const dependencies = yield* RemoteDependencies;
       const signer = dependencies.routeSigner;
       if (!signer || !dependencies.telegram) return yield* telegramNotConfigured();
-      yield* this.authenticateHost(hostId, machineToken);
+      yield* this.assertHostCredential(hostId, machineToken);
       const rows = yield* remoteCall(() =>
         dependencies.database
           .prepare(
@@ -3432,19 +3521,33 @@ export class RemoteControlPlane {
       hostId: string,
       machineToken: string,
     ): Effect.fn.Return<RemoteHostRow, RemoteFailure, RemoteDependencies> {
-      const host = yield* this.#host(hostId);
-      const expected = host?.machine_token_hash ?? "";
       const provided = yield* sha256(machineToken).pipe(
         Effect.mapError((error) => (error instanceof RemoteControlPlaneError ? error : new RemoteOperationError({}))),
       );
-      let difference = expected.length ^ provided.length;
-      for (let index = 0; index < provided.length; index += 1) {
-        difference |= expected.charCodeAt(index) ^ provided.charCodeAt(index);
-      }
-      if (!host || !expected || difference !== 0) {
+      const host = yield* this.#host(hostId);
+      if (!host || !machineTokenMatches(host, provided)) {
         return yield* new RemoteControlPlaneError(401, "host_unauthorized", "The host credential is invalid.");
       }
       return host;
+    },
+    (operation) => operation.pipe(Effect.provide(this.#layer)),
+  ).bind(this);
+
+  readonly assertHostCredential = Effect.fn("RemoteControlPlane.assertHostCredential")(
+    function* (
+      this: RemoteControlPlane,
+      hostId: string,
+      machineToken: string,
+    ): Effect.fn.Return<void, RemoteFailure, RemoteDependencies> {
+      const provided = yield* sha256(machineToken).pipe(
+        Effect.mapError((error) => (error instanceof RemoteControlPlaneError ? error : new RemoteOperationError({}))),
+      );
+      const replica = yield* this.#host(hostId, "replica");
+      if (replica && machineTokenMatches(replica, provided)) return;
+      const host = yield* this.#host(hostId, "primary");
+      if (!host || !machineTokenMatches(host, provided)) {
+        return yield* new RemoteControlPlaneError(401, "host_unauthorized", "The host credential is invalid.");
+      }
     },
     (operation) => operation.pipe(Effect.provide(this.#layer)),
   ).bind(this);
@@ -3666,10 +3769,11 @@ export class RemoteControlPlane {
   readonly #host = Effect.fn("RemoteControlPlane.host")(function* (
     this: RemoteControlPlane,
     hostId: string,
+    reads: RemoteReads = "request",
   ): Effect.fn.Return<RemoteHostRow | null, RemoteFailure, RemoteDependencies> {
     const dependencies = yield* RemoteDependencies;
     return yield* remoteCall(() =>
-      dependencies.database
+      readsFrom(dependencies.database, reads)
         .prepare(
           `SELECT host_id, owner_user_id, name, logo_key, auth_epoch, machine_token_hash, device_public_key, signal_home
          FROM remote_hosts WHERE host_id = ? LIMIT 1`,
