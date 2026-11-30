@@ -387,7 +387,8 @@ export class PushNotificationService {
     for (const registration of targets) {
       const { stored } = registration;
       const { value, memberId } = stored;
-      if (stored.platform !== "android" && stored.value.token === null) continue;
+      if (stored.platform !== "android" && stored.platform !== "android-unified" && stored.value.token === null)
+        continue;
       const chosen = this.#options.memberLevels?.(memberId);
       const level = agentNotificationLevel(
         chosen?.server ?? value.level,
@@ -444,7 +445,7 @@ export class PushNotificationService {
     for (const registration of targets) {
       const { stored } = registration;
       const { value, memberId } = stored;
-      if (stored.platform !== "android" && value.token === null) continue;
+      if (stored.platform !== "android" && stored.platform !== "android-unified" && value.token === null) continue;
       const level = this.#options.memberLevels?.(memberId).server ?? value.level;
       if (approval ? level === "nothing" : level !== "all") continue;
       const translate = translateFor(resolveLocale("system", value.locale));

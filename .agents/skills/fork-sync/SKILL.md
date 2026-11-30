@@ -41,6 +41,15 @@ Never force-push `main`. Never cut a second release for one upstream tag.
      because the host emits `openbot://mobile-connect` links.
    - `apps/mobile/google-services.json` — deleted. The fork uses the UnifiedPush
      transport, not Firebase Cloud Messaging.
+   - `apps/mobile/src/features/push-notifications/use-push-notifications.ts` —
+     keep the Android UnifiedPush guard `if (deliverable && !(isAndroid ? endpoint : token)) return;`
+     and do not keep upstream's `if (deliverable && !token) return;` (on Android
+     `deviceToken()` always returns `null`).
+   - `src/main/push-notification-store.ts`, `src/main/push-notifications.ts`,
+     `src/main/central-auth-manager.ts`, and
+     `src/main/team-api/route-push-notifications.ts` — keep the
+     `android-unified` branch (including `{ ...base, platform: "android-unified", value }`
+     on reload so `threadReplies` is preserved).
    - `apps/mobile/src/features/app-update/model/app-update.ts` and
      `packages/ui/src/features/mobile-app/android-play-store.ts` — links to this
      repository's releases.
@@ -61,6 +70,7 @@ Never force-push `main`. Never cut a second release for one upstream tag.
    ```bash
    bun install --frozen-lockfile            # only when a lockfile changed
    bunx biome check <changed files>          # formatting and lint
+   bun run fork:verify                       # UnifiedPush mobile + host e2e and Team API legacy clients
    bun run mobile:typecheck                  # only when apps/mobile changed
    bun run typecheck:node                    # only when src/ changed
    cd account && bun run typecheck           # only when account/ changed

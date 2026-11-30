@@ -302,6 +302,9 @@ jobs:
       - name: Apply the fork version
         run: node scripts/fork/apply-version.mjs --version "$FORK_VERSION"
 
+      - name: Verify fork UnifiedPush and protocol contracts
+        run: bun run fork:verify
+
       # Keeps firebase-messaging, firebase-installations, datatransport, play-services and ML Kit out
       # of the APK. The fork pushes over UnifiedPush (ntfy) and decodes QR codes in JS, so both
       # transports are dead code; the script deletes or flags them, forces the two packages to build

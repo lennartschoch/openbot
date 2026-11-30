@@ -116,7 +116,7 @@ function decodeFile(parsed: unknown): StoredPushRegistration[] {
       }
       if (entry.platform === "android-unified") {
         const value = readAndroidUnifiedPushRegistration(decodeAndroidUnifiedRegistration?.(entry.value));
-        return value ? [{ sessionId, memberId, protocol, capabilities, platform: "android-unified", value }] : [];
+        return value ? [{ ...base, platform: "android-unified", value }] : [];
       }
       if (entry.platform !== undefined) return [];
       const value = readPushRegistration(decodeRegistration?.(entry.value));

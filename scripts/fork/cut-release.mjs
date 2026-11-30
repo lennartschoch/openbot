@@ -11,6 +11,7 @@ import {
   run,
   tagRelease,
 } from "./lib.mjs";
+import { verifyFork } from "./verify.mjs";
 import { formatForkVersion, stripForkSuffix } from "./version-utils.mjs";
 
 const root = repoRootFromModule(import.meta.url);
@@ -55,6 +56,7 @@ if (currentBranch(root) !== args.branch) {
   throw new Error(`Check out ${args.branch} before a release (currently on ${currentBranch(root)}).`);
 }
 assertCleanWorktree(root);
+verifyFork(root);
 
 const baseVersion = stripForkSuffix(readRootVersion(root));
 const buildNumber = nextForkNumber(root);

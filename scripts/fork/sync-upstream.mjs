@@ -16,6 +16,7 @@ import {
   tagRelease,
   writeState,
 } from "./lib.mjs";
+import { verifyFork } from "./verify.mjs";
 import { formatForkVersion, isUpstreamReleaseTag } from "./version-utils.mjs";
 
 // Moves the fork onto the newest upstream release and cuts the fork release.
@@ -143,8 +144,7 @@ if (args.continue) {
     process.stderr.write("The merge still has unmerged paths. Resolve and stage them first.\n");
     process.exit(2);
   }
-  // A first run that failed after the merge commit has no merge in progress any more: the version
-  // bump and the tag of that run are still missing, and `cutAndPush` finishes both.
+  verifyFork(root);
   if (mergeHeadExists(root)) {
     if (git(root, ["diff", "--cached", "--name-only"])) {
       run("git", ["commit", "--no-edit"], { cwd: root });
@@ -186,6 +186,7 @@ if (mergeFailed) {
   process.exit(2);
 }
 
+verifyFork(root);
 const { forkTag } = cutAndPush(tag);
 const url = git(root, ["config", "--get", `remote.${args.forkRemote}.url`]);
 const slug = /github\.com[:/](?<slug>[^/]+\/[^/]+?)(?:\.git)?$/u.exec(url)?.groups?.slug;

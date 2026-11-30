@@ -7,20 +7,28 @@
 // Run it with `bun scripts/push-notification-ntfy-e2e.ts`.
 // Writes .openbot-build/push-notification-ntfy-e2e/report.json.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentEvent, AgentSummary } from "@openbot/contracts/ipc";
+import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import {
   ANDROID_UNIFIED_PUSH_NOTIFICATIONS_CODECS,
   ANDROID_UNIFIED_PUSH_NOTIFICATIONS_ROUTES,
   type AndroidUnifiedPushNotificationRegistration,
 } from "@openbot/contracts/team-protocol/push-notifications-android-v2";
 import { createOpenBotLogger } from "@openbot/logging";
-import { encodeLiveActivityBytes, LIVE_ACTIVITY_SECRET_BYTES } from "@openbot/team-client/live-activity-seal";
+import {
+  decodeLiveActivityBytes,
+  encodeLiveActivityBytes,
+  LIVE_ACTIVITY_NONCE_BYTES,
+  LIVE_ACTIVITY_SECRET_BYTES,
+} from "@openbot/team-client/live-activity-seal";
+import { pushNotificationKeys } from "@openbot/team-client/push-notification-seal";
 import { Effect } from "effect";
-import { readAndroidUnifiedPushRegistration } from "../src/main/push-notification-store";
+import { PushNotificationStore, readAndroidUnifiedPushRegistration } from "../src/main/push-notification-store";
 import { type NotificationRelayRequest, PushNotificationService } from "../src/main/push-notifications";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/push-notification-ntfy-e2e");
@@ -144,6 +152,43 @@ async function waitForSend(): Promise<void> {
   if (sent.length === 0) throw new Error("The host sent no notification.");
 }
 
+function decodeOpenedNotification(
+  parsed: unknown,
+): { serverId: string; agentId: string; kind: string; title: string; body: string } | null {
+  if (!isDynamicRecord(parsed)) return null;
+  const { serverId, agentId, kind, title, body: text } = parsed;
+  if (!isString(serverId) || !isString(agentId) || !isString(kind) || !isString(title) || !isString(text)) return null;
+  return { serverId, agentId, kind, title, body: text };
+}
+
+function openSealedNotification(
+  sealed: string,
+  secretBase64Url: string,
+): { serverId: string; agentId: string; kind: string; title: string; body: string } | null {
+  const secret = decodeLiveActivityBytes(secretBase64Url);
+  const raw = decodeLiveActivityBytes(sealed);
+  if (!secret || !raw || raw.length <= LIVE_ACTIVITY_NONCE_BYTES + 16) return null;
+  const keys = pushNotificationKeys(secret);
+  const body = raw.subarray(0, raw.length - 16);
+  const tag = raw.subarray(raw.length - 16);
+  const expected = createHmac("sha256", keys.tag).update(body).digest().subarray(0, 16);
+  if (!timingSafeEqual(expected, tag)) return null;
+  const nonce = body.subarray(0, LIVE_ACTIVITY_NONCE_BYTES);
+  const cipher = body.subarray(LIVE_ACTIVITY_NONCE_BYTES);
+  const plain = Buffer.alloc(cipher.length);
+  for (let offset = 0, counter = 0; offset < cipher.length; offset += 32, counter += 1) {
+    const counterBytes = Buffer.alloc(4);
+    counterBytes.writeUInt32BE(counter, 0);
+    const stream = createHmac("sha256", keys.seal)
+      .update(Buffer.concat([nonce, counterBytes]))
+      .digest();
+    for (let index = 0; index < Math.min(32, cipher.length - offset); index += 1) {
+      plain[offset + index] = (cipher[offset + index] ?? 0) ^ (stream[index] ?? 0);
+    }
+  }
+  return decodeOpenedNotification(JSON.parse(plain.toString("utf8")));
+}
+
 let passed = false;
 try {
   await check("a dotted ntfy host with the ?up=1 query passes the v2 codec", () => {
@@ -190,6 +235,47 @@ try {
     assert.ok(request, "The notification was recorded.");
     if (request.platform !== "android-unified") throw new Error(`Unexpected platform ${request.platform}.`);
     assert.equal(request.push.endpoint, ENDPOINT);
+    const opened = openSealedNotification(request.push.sealed, value.secret);
+    assert.ok(opened, "The sealed notification opens with the registered secret.");
+    assert.equal(opened.serverId, value.serverId);
+    assert.equal(opened.agentId, AGENT);
+    assert.equal(opened.title, "Agent A");
+    assert.ok(opened.body.length > 0, "The opened notification has a body.");
+  });
+
+  await check("the store preserves android-unified registrations and threadReplies across reload", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openbot-push-store-"));
+    try {
+      const storePath = join(dir, "push-notifications.json");
+      const value = readAndroidUnifiedPushRegistration(codec.request(registration(ENDPOINT)));
+      assert.ok(value, "The registration decodes.");
+      const writer = new PushNotificationStore(storePath);
+      await Effect.runPromise(
+        writer.replace([
+          {
+            sessionId: SESSION,
+            memberId: MEMBER,
+            protocol: 10,
+            capabilities: ["push-notifications-android-v2"],
+            threadReplies: false,
+            platform: "android-unified",
+            value: { ...value, away: false },
+          },
+        ]),
+      );
+      const reader = new PushNotificationStore(storePath);
+      await Effect.runPromise(reader.load());
+      const entries = reader.list();
+      assert.equal(entries.length, 1);
+      const entry = entries[0];
+      assert.ok(entry);
+      assert.equal(entry.platform, "android-unified");
+      assert.equal(entry.value.token, ENDPOINT);
+      assert.equal(entry.value.away, true);
+      assert.equal(entry.threadReplies, false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   passed = checks.every((item) => item.passed);

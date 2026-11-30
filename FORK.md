@@ -185,7 +185,17 @@ release can report where it came from. Resolve conflicts by hand, then run
   `com.lennartschoch.openbot`. The scheme stays `openbot`, because the host emits
   `openbot://mobile-connect` QR links and a different scheme would break pairing.
 - `apps/mobile/google-services.json` is absent. Push notifications over Firebase Cloud Messaging
-  are not part of the fork. A build without the file works; closed-app notifications do not.
+  are not part of the fork. Android uses UnifiedPush (`push-notifications-android-v2`) instead.
+  Keep the Android endpoint guard (`!(isAndroid ? endpoint : token)`) in
+  `apps/mobile/src/features/push-notifications/use-push-notifications.ts` and never keep upstream's
+  `if (deliverable && !token) return;` alongside it: `androidPushNotifications.deviceToken()` always
+  returns `null`, so that line silently stops all Android host registrations. Also keep the
+  `android-unified` branches in `src/main/push-notification-store.ts` (spreading `...base` so
+  `threadReplies` survives host restarts), `src/main/push-notifications.ts`,
+  `src/main/central-auth-manager.ts`, and `src/main/team-api/route-push-notifications.ts`.
+  `bun run fork:verify` checks both mobile and host UnifiedPush paths and Team API capability
+  limits; `sync-upstream.mjs`, `cut-release.mjs`, and `.github/workflows/fork-release.yml` run it
+  before a release can be cut or built.
 - **The prebuilt expo modules are source builds.** `expo-notifications` and `expo-camera` ship an
   `android.publication` block and a `local-maven-repo` AAR, and Expo's Gradle plugin then links the
   AAR instead of the sources — so neither `strip-google.mjs`'s source edits nor expo-camera's
