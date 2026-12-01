@@ -7,6 +7,12 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.81.3-fork.42] - 2026-12-01
+
+### Changed
+
+- Fork-only release of the phone app: the fixes of `main` without a new upstream merge.
+
 ## [0.81.3-fork.41] - 2026-12-01
 
 ### Changed
