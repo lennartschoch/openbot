@@ -108,6 +108,8 @@ export function createApp(config: Config, db: Db) {
 
       let m = path.match(/^\/v2\/remote\/hosts\/([^/]+)\/ticket$/u);
       if (method === "POST" && m) return await hostTicket(config, db, decodeURIComponent(m[1]), request);
+      m = path.match(/^\/v2\/remote\/hosts\/([^/]+)\/ingress-tickets$/u);
+      if (method === "POST" && m) return await ingressTickets(config, db, decodeURIComponent(m[1]), request);
       m = path.match(/^\/v2\/remote\/hosts\/([^/]+)\/key-handover$/u);
       if (method === "POST" && m) return await keyHandover(db, decodeURIComponent(m[1]), request);
       m = path.match(/^\/v2\/remote\/hosts\/([^/]+)\/webhook-routes$/u);
@@ -772,13 +774,12 @@ function listHosts(db: Db, request: Request): Response {
   });
 }
 
-async function hostTicket(config: Config, db: Db, hostId: string, request: Request): Promise<Response> {
-  const body = await readJson(request);
-  const machineToken = typeof body.machineToken === "string" ? body.machineToken : "";
-  const host = loadHost(db, hostId);
-  if (!host || !host.machine_token_hash || host.machine_token_hash !== machineTokenHash(machineToken)) {
-    return apiError(401, "unauthorized", "Invalid host credential.");
-  }
+async function mintHostBootstrap(
+  config: Config,
+  db: Db,
+  hostId: string,
+  host: HostRow,
+): Promise<{ ticket: string; expiresAt: number; signalUrl: string } | Response> {
   const owner = membershipFor(db, hostId, host.owner_user_id);
   if (!owner || owner.status !== "active") return apiError(403, "forbidden", "The host has no active owner.");
   const now = nowSeconds();
@@ -805,7 +806,55 @@ async function hostTicket(config: Config, db: Db, hostId: string, request: Reque
     config.ticketTtlSeconds,
     config.signalUrl,
   );
-  return json({ ticket, expiresAt: expiresAtSeconds * 1000, signalUrl: config.signalUrl });
+  return { ticket, expiresAt: expiresAtSeconds * 1000, signalUrl: config.signalUrl };
+}
+
+async function hostTicket(config: Config, db: Db, hostId: string, request: Request): Promise<Response> {
+  const body = await readJson(request);
+  const machineToken = typeof body.machineToken === "string" ? body.machineToken : "";
+  const host = loadHost(db, hostId);
+  if (!host || !host.machine_token_hash || host.machine_token_hash !== machineTokenHash(machineToken)) {
+    return apiError(401, "unauthorized", "Invalid host credential.");
+  }
+  const bootstrap = await mintHostBootstrap(config, db, hostId, host);
+  if (bootstrap instanceof Response) return bootstrap;
+  return json(bootstrap);
+}
+
+const INGRESS_TICKET_ROUTES = ["slack", "discord", "telegram", "webhook"] as const;
+type IngressTicketRoute = (typeof INGRESS_TICKET_ROUTES)[number];
+
+function parseIngressTicketRoutes(value: unknown): ReadonlySet<IngressTicketRoute> | null {
+  if (!Array.isArray(value) || value.length > INGRESS_TICKET_ROUTES.length) return null;
+  const wanted = new Set<IngressTicketRoute>();
+  for (const entry of value) {
+    const route = INGRESS_TICKET_ROUTES.find((known) => known === entry);
+    if (!route) return null;
+    wanted.add(route);
+  }
+  return wanted;
+}
+
+/** Combined host + ingress route ticket bootstrap for OpenBot >= 0.81.2. */
+async function ingressTickets(config: Config, db: Db, hostId: string, request: Request): Promise<Response> {
+  const body = await readJson(request);
+  if (typeof body.machineToken !== "string") {
+    return apiError(400, "invalid_remote_request", "The host credential is invalid.");
+  }
+  const wanted = parseIngressTicketRoutes(body.routes);
+  if (!wanted) return apiError(400, "invalid_remote_request", "The route list is invalid.");
+  const host = loadHost(db, hostId);
+  if (!host?.machine_token_hash || !safeEqual(host.machine_token_hash, machineTokenHash(body.machineToken))) {
+    return apiError(401, "host_unauthorized", "The host credential is invalid.");
+  }
+  const bootstrap = await mintHostBootstrap(config, db, hostId, host);
+  if (bootstrap instanceof Response) return bootstrap;
+  const routes: Partial<Record<IngressTicketRoute, { ticket: string; routes: string[] } | { error: string }>> = {};
+  if (wanted.has("slack")) routes.slack = { error: "slack_not_configured" };
+  if (wanted.has("discord")) routes.discord = { error: "discord_not_configured" };
+  if (wanted.has("telegram")) routes.telegram = { error: "telegram_not_configured" };
+  if (wanted.has("webhook")) routes.webhook = await mintHostWebhookRoute(db, hostId, host.owner_user_id);
+  return json({ ...bootstrap, routes });
 }
 
 async function keyHandover(db: Db, hostId: string, request: Request): Promise<Response> {
@@ -1018,20 +1067,28 @@ async function revokeWebhookRoute(db: Db, hostId: string, request: Request): Pro
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
-/** The route ticket that the host's Signal ingress socket presents for its webhook routes. */
-async function webhookRouteTicket(db: Db, hostId: string, request: Request): Promise<Response> {
-  const auth = await authenticateHost(db, hostId, request);
-  if (auth instanceof Response) return auth;
+async function mintHostWebhookRoute(
+  db: Db,
+  hostId: string,
+  ownerUserId: string,
+): Promise<{ ticket: string; routes: string[] }> {
   const rows = db.raw
     .query<{ route_id: string; connected_at: number }, [string, string, number]>(
       `SELECT route_id, connected_at FROM webhook_routes
        WHERE host_id = ? AND account_id = ? AND revoked_at IS NULL
        ORDER BY connected_at DESC LIMIT ?`,
     )
-    .all(hostId, auth.host.owner_user_id, WEBHOOK_ROUTES_LIMIT);
+    .all(hostId, ownerUserId, WEBHOOK_ROUTES_LIMIT);
   const routes: WebhookRoute[] = rows.map((row) => ({ id: row.route_id, linkedAt: row.connected_at }));
   const ticket = await mintWebhookRouteTicket(db, hostId, routes);
-  return json({ ticket, routes: routes.map((route) => route.id) });
+  return { ticket, routes: routes.map((route) => route.id) };
+}
+
+/** The route ticket that the host's Signal ingress socket presents for its webhook routes. */
+async function webhookRouteTicket(db: Db, hostId: string, request: Request): Promise<Response> {
+  const auth = await authenticateHost(db, hostId, request);
+  if (auth instanceof Response) return auth;
+  return json(await mintHostWebhookRoute(db, hostId, auth.host.owner_user_id));
 }
 
 /** The service signature that Signal puts on its requests, with a replay window. */

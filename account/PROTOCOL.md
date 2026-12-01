@@ -28,6 +28,7 @@ app (`src/main/central-auth-manager.ts`), the host, and Signal
 | `GET /v2/remote/hosts/` (Bearer) | `{hosts:[{hostId,name,logoKey,devicePublicKey,keyHandovers,authEpoch,membershipId,role}]}` |
 | `GET /v2/remote/hosts/:id/invites` (Bearer) | `{invites:[]}` — always empty; hosts join with a claim, not an invitation |
 | `POST /v2/remote/hosts/:id/ticket` `{machineToken,signalHome?,failedSignalUrl?}` | `{ticket,expiresAt(ms),signalUrl}` |
+| `POST /v2/remote/hosts/:id/ingress-tickets` `{machineToken,routes,ingressHome?}` | `{ticket,expiresAt(ms),signalUrl,routes:{webhook?:{ticket,routes},slack?:{error},discord?:{error},telegram?:{error}}}` |
 | `POST /v2/remote/hosts/:id/key-handover` `{machineToken,handover}` | 204 |
 | `POST /v2/remote/sessions/` (Bearer) `{hostId}` | **201** `{sessionId,hostId,expiresAt(ms)}` |
 | `POST /v2/remote/sessions/:id/ticket` (Bearer) `{clientPublicKey}` | `{ticket,expiresAt(ms),signalUrl}` |

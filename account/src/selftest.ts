@@ -339,6 +339,72 @@ assert(
 const deniedTicket = await call<JsonObject>("POST", "/v2/remote/hosts/host-1/webhook-route", { machineToken: "wrong" });
 assert(deniedTicket.status === 401, "a wrong machine token gets no route ticket");
 
+// 15. Combined ingress tickets (POST /v2/remote/hosts/:id/ingress-tickets).
+type CombinedIngressAnswer = {
+  ticket: string;
+  expiresAt: number;
+  signalUrl: string;
+  routes: {
+    slack?: { error?: string };
+    discord?: { error?: string };
+    telegram?: { error?: string };
+    webhook?: { ticket?: string; routes?: string[]; error?: string };
+  };
+};
+const combined = await call<CombinedIngressAnswer>("POST", "/v2/remote/hosts/host-1/ingress-tickets", {
+  machineToken,
+  routes: ["slack", "discord", "telegram", "webhook"],
+  ingressHome: "place",
+});
+assert(
+  combined.status === 200 &&
+    typeof combined.json.ticket === "string" &&
+    combined.json.signalUrl === config.signalUrl &&
+    combined.json.expiresAt > Date.now(),
+  "combined ingress tickets return host bootstrap",
+);
+const combinedHostClaims = await jwtVerify(combined.json.ticket, keySet, {
+  audience: REMOTE_TICKET_AUDIENCE,
+  algorithms: ["ES256"],
+});
+assert(
+  combinedHostClaims.payload.role === "host" && combinedHostClaims.payload.hostId === "host-1",
+  "combined host ticket verifies with JWKS",
+);
+assert(
+  combined.json.routes.slack?.error === "slack_not_configured" &&
+    combined.json.routes.discord?.error === "discord_not_configured" &&
+    combined.json.routes.telegram?.error === "telegram_not_configured",
+  "unconfigured ingress platforms report *_not_configured",
+);
+assert(
+  typeof combined.json.routes.webhook?.ticket === "string" && combined.json.routes.webhook?.routes?.[0] === routeId,
+  "combined ingress tickets include the webhook route ticket and IDs",
+);
+const combinedWebhookClaims = await jwtVerify(combined.json.routes.webhook?.ticket ?? "", keySet, {
+  audience: WEBHOOK_ROUTE_AUDIENCE,
+  algorithms: ["ES256"],
+});
+assert(combinedWebhookClaims.payload.hid === "host-1", "combined webhook ticket verifies with JWKS");
+const combinedEmpty = await call<CombinedIngressAnswer>("POST", "/v2/remote/hosts/host-1/ingress-tickets", {
+  machineToken,
+  routes: [],
+});
+assert(
+  combinedEmpty.status === 200 && Object.keys(combinedEmpty.json.routes).length === 0,
+  "combined ingress tickets accept an empty route list",
+);
+const badCombinedRoutes = await call<JsonObject>("POST", "/v2/remote/hosts/host-1/ingress-tickets", {
+  machineToken,
+  routes: ["unknown"],
+});
+assert(badCombinedRoutes.status === 400, "unknown ingress route names are refused");
+const deniedCombined = await call<JsonObject>("POST", "/v2/remote/hosts/host-1/ingress-tickets", {
+  machineToken: "wrong",
+  routes: ["webhook"],
+});
+assert(deniedCombined.status === 401, "a wrong machine token gets no combined ingress tickets");
+
 /** Posts to Signal's validation route, signed as Signal signs it. */
 async function validateRoutes(
   payload: unknown,
