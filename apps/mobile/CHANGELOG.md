@@ -39,7 +39,7 @@ the [root changelog](../../CHANGELOG.md).
 
 - The app ships the upstream OpenBot 0.81.0 release.
 
-## [1.4.15] - 2026-11-28 (Android)
+## [1.4.15] - 2026-11-28 (Android), 2026-11-29 (iOS)
 
 ### Added
 
