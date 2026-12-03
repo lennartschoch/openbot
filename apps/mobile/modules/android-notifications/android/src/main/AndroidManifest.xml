@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <application>
     <!--
       The UnifiedPush distributor (for example the ntfy app) gives each message to this service. The
@@ -12,5 +13,8 @@
         <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
       </intent-filter>
     </service>
+    <receiver
+      android:name="run.openbot.mobile.notifications.LiveUpdateReceiver"
+      android:exported="false" />
   </application>
 </manifest>

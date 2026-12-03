@@ -35,6 +35,7 @@ const state = {
   permission: null,
   permissionListeners: new Set(),
   writtenKeys: [],
+  writtenUnreadable: null,
   removedKeys: false,
 };
 
@@ -125,14 +126,19 @@ function registerMobileMocks() {
         }),
         "shared/lib/text.ts": () => ({
           currentLocale: () => "en",
+          useText: () => ({ t: (key) => key }),
+        }),
+        "features/push-notifications/push-notification-inbox.ts": () => ({
+          drainPushNotificationInbox: () => [],
         }),
         "features/push-notifications/push-notifications-native.ts": () => ({
           pushNotificationsNative: {
             permission: async () => "granted",
             deviceToken: async () => state.deviceToken,
             onDeviceToken: () => () => undefined,
-            writeKeys: (servers) => {
+            writeKeys: (servers, unreadable) => {
               state.writtenKeys = [...servers];
+              state.writtenUnreadable = unreadable;
             },
             removeKeys: () => {
               state.removedKeys = true;
@@ -150,7 +156,10 @@ function registerMobileMocks() {
                 if (state.endpointListener === listener) state.endpointListener = null;
               };
             },
-            writeKeys: () => undefined,
+            writeKeys: (servers, unreadable) => {
+              state.writtenKeys = [...servers];
+              state.writtenUnreadable = unreadable;
+            },
             removeKeys: () => undefined,
             previewSound: async () => undefined,
           };
@@ -225,6 +234,7 @@ function resetState(isAndroid) {
   state.permission = null;
   state.permissionListeners.clear();
   state.writtenKeys = [];
+  state.writtenUnreadable = null;
   state.removedKeys = false;
 }
 
@@ -311,6 +321,7 @@ try {
     assert.equal(decoded.token, ENDPOINT);
 
     assert.equal(state.writtenKeys.length, 1, "Android must write server keys for SealedNotification.kt.");
+    assert.equal(typeof state.writtenUnreadable, "string", "The app writes the unreadable-keys note beside the keys.");
     const writtenKey = state.writtenKeys[0];
     assert.ok(writtenKey);
     assert.equal(writtenKey.serverId, SERVER_ID);

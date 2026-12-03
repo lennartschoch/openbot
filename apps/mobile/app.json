@@ -3,29 +3,29 @@
     "name": "OpenBot",
     "slug": "openbot",
     "platforms": ["ios", "android"],
-    "version": "0.81.3-fork.42",
+    "version": "1.4.16",
     "orientation": "portrait",
     "icon": "./assets/icons/app-icon.png",
     "scheme": "openbot",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.lennartschoch.openbot",
-      "buildNumber": "810030042",
+      "bundleIdentifier": "run.openbot.mobile",
+      "appleTeamId": "8A47NKRZSJ",
       "supportsTablet": true,
+      "associatedDomains": ["applinks:openbot.run"],
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Allow OpenBot to connect to your desktop during local development.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["fetch"],
+        "UIBackgroundModes": ["fetch", "audio"],
         "BGTaskSchedulerPermittedIdentifiers": ["run.openbot.mobile.refresh"]
       },
       "icon": "./assets/icons/app-icon.icon"
     },
     "android": {
-      "package": "com.lennartschoch.openbot",
-      "versionCode": 810030042,
+      "package": "run.openbot.mobile",
       "icon": "./assets/icons/app-icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/android-adaptive-eyes.png",
@@ -43,7 +43,6 @@
       ]
     },
     "plugins": [
-      "./plugins/with-no-mlkit",
       "./plugins/with-rocketsim",
       "./plugins/with-workspace-bundle-inputs",
       "./plugins/with-update-channel",
@@ -51,6 +50,8 @@
       "./plugins/with-android-main-handler-first",
       "./plugins/with-android-view-preallocation-off",
       "./plugins/with-android-optional-features",
+      "./plugins/with-android-large-screen-rotation",
+      "./plugins/with-wear-app",
       "expo-router",
       "expo-video",
       [
@@ -75,7 +76,7 @@
           "cameraPermission": "Allow OpenBot to use your camera to scan QR codes.",
           "microphonePermission": "Allow OpenBot to use the microphone to dictate messages.",
           "recordAudioAndroid": false,
-          "barcodeScannerEnabled": false
+          "barcodeScannerEnabled": true
         }
       ],
       [
@@ -149,8 +150,8 @@
         {
           "ios": {
             "enabled": true,
-            "appGroupId": "group.com.lennartschoch.openbot",
-            "extensionBundleIdentifier": "com.lennartschoch.openbot.ShareExtension",
+            "appGroupId": "group.run.openbot.mobile",
+            "extensionBundleIdentifier": "run.openbot.mobile.ShareExtension",
             "activationRule": {
               "supportsText": true,
               "supportsWebUrlWithMaxCount": 1,
@@ -240,8 +241,8 @@
       [
         "expo-widgets",
         {
-          "bundleIdentifier": "com.lennartschoch.openbot.widgets",
-          "groupIdentifier": "group.com.lennartschoch.openbot",
+          "bundleIdentifier": "run.openbot.mobile.ExpoWidgetsTarget",
+          "groupIdentifier": "group.run.openbot.mobile",
           "enablePushNotifications": true,
           "frequentUpdates": true
         }
@@ -250,8 +251,8 @@
         "./plugins/with-notification-service",
         {
           "targetName": "OpenBotNotificationService",
-          "bundleIdentifier": "com.lennartschoch.openbot.notification-service",
-          "groupIdentifier": "group.com.lennartschoch.openbot"
+          "bundleIdentifier": "run.openbot.mobile.NotificationService",
+          "groupIdentifier": "group.run.openbot.mobile"
         }
       ],
       "./plugins/with-shortcuts",
@@ -263,10 +264,22 @@
       "reactCompiler": true
     },
     "extra": {
-      "router": {}
+      "router": {},
+      "eas": {
+        "projectId": "eeec730f-c8f4-42c0-a750-64df8af14940"
+      }
+    },
+    "owner": "openbot",
+    "runtimeVersion": {
+      "policy": "fingerprint"
     },
     "updates": {
-      "enabled": false
+      "url": "https://updates.openbot.run/manifest",
+      "codeSigningCertificate": "./certs/certificate.pem",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      }
     }
   }
 }

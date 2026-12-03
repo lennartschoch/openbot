@@ -4,6 +4,7 @@ import {
   androidPermission,
   previewAndroidSound,
   removeAndroidKeys,
+  takeAndroidUnopened,
   writeAndroidKeys,
 } from "./android-notification-support";
 import type { PushNotificationsNative } from "./push-notifications-native.types";
@@ -79,6 +80,7 @@ export const unifiedPushNotifications: PushNotificationsNative | null = native
         return () => subscription.remove();
       },
       writeKeys: writeAndroidKeys,
+      takeUnopened: takeAndroidUnopened,
       removeKeys: removeAndroidKeys,
       previewSound: previewAndroidSound,
     }
