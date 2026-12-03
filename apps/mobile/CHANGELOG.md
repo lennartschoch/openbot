@@ -7,6 +7,12 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.82.0-fork.43] - 2026-12-03
+
+### Changed
+
+- The app ships the upstream OpenBot 0.82.0 release.
+
 ## [1.4.16] - In review
 
 ### Added
