@@ -16,7 +16,10 @@ apply plugin: "org.jetbrains.kotlin.plugin.compose"
 evaluationDependsOn(":app")
 
 def phoneApp = project(":app").android
-def wearVersionCodeBase = 100_000_000
+// The fork version code is `(major*10^6 + minor*10^3 + patch) * 10000 + n`, which passes 100000000
+// at minor version 10 (0.10.0-fork.1 is 10_000_001). Wear gets the range above it, up to the Android
+// limit of 2.1 billion.
+def wearVersionCodeBase = 1_000_000_000
 if (phoneApp.defaultConfig.versionCode >= wearVersionCodeBase) {
   throw new GradleException("The phone versionCode ${phoneApp.defaultConfig.versionCode} reached the Wear OS range, which starts at ${wearVersionCodeBase}.")
 }
