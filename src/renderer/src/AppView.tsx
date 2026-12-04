@@ -60,7 +60,7 @@ export function AppAccessGate() {
   if (!splashShownAtMount) startupSplashPlayed = true;
   const [splashShown, setSplashShown] = createSignal(splashShownAtMount);
   const splashExit = () => {
-    if (platform.chatWindow !== null) return undefined;
+    if (platform.secondaryWindow) return undefined;
     if (startupSplashPlayed) return "fade";
     return setup.setupState()?.completed === true ? "holdThenFade" : "playToEnd";
   };
@@ -84,7 +84,7 @@ export function AppAccessGate() {
     if (ready) performance.mark("openbot:app-started");
   });
   createEffect(workspaceReady, (ready) => {
-    if (ready && platform.chatWindow === null) reportWorkspaceReady();
+    if (ready && !platform.secondaryWindow) reportWorkspaceReady();
   });
 
   return (
@@ -207,7 +207,7 @@ export function AppAccessGate() {
       </Show>
       <WhatsNewOverlay
         ready={
-          !platform.chatWindow &&
+          !platform.secondaryWindow &&
           !updateRequired() &&
           !splashShown() &&
           !!auth.visibleSignedInAccount() &&

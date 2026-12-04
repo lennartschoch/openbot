@@ -34,6 +34,7 @@
 @import "@openbot/ui/features/agent-dock/agent-dock.css";
 @import "./features/agent-dock/agent-dock.css";
 @import "./features/account/account-update-island.css";
+@import "./features/account/extension-sign-in.css";
 @import "@openbot/ui/features/servers/join-server-dialog.css";
 @import "@openbot/ui/features/servers/add-server-dialog.css";
 @import "@openbot/ui/features/servers/hosted-pricing-page.css";
@@ -94,6 +95,7 @@
 @import "@openbot/ui/features/settings/chat-color-picker.css";
 @import "@openbot/ui/features/settings/logo-color-picker.css";
 @import "@openbot/ui/features/settings/sound-choice-select.css";
+@import "@openbot/ui/features/settings/agent-voices.css";
 @import "@openbot/ui/features/settings/talk-key-recorder.css";
 @import "@openbot/ui/features/settings/keyboard-shortcuts.css";
 @import "@openbot/ui/features/settings/notification-matrix.css";
