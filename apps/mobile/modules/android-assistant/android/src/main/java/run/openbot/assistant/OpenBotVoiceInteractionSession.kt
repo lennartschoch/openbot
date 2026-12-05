@@ -12,13 +12,17 @@ class OpenBotVoiceInteractionSession(context: Context) : VoiceInteractionSession
   private var overlayView: AssistantOverlayView? = null
   private var sessionId: String? = null
 
-  override fun onCreate() {
-    super.onCreate()
+  private fun configureWindow() {
     window?.window?.apply {
       setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
       @Suppress("DEPRECATION")
       addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
     }
+  }
+
+  override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+    super.onPrepareShow(args, showFlags)
+    configureWindow()
   }
 
   override fun onCreateContentView(): View {
@@ -37,6 +41,7 @@ class OpenBotVoiceInteractionSession(context: Context) : VoiceInteractionSession
 
   override fun onShow(args: Bundle?, showFlags: Int) {
     super.onShow(args, showFlags)
+    configureWindow()
     val view = overlayView ?: return
     sessionId?.let(AssistantHost::detachSession)
     sessionId = AssistantHost.attachSession(context, view) {

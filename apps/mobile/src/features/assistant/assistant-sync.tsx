@@ -34,6 +34,11 @@ import {
 } from "./android-assistant-native";
 import { assistantPicture, syncAssistantPictures } from "./model/assistant-pictures";
 import {
+  resolveAssistantIdlePhase,
+  shouldDismissAssistantAfterCall,
+  shouldStartAssistantCall,
+} from "./model/assistant-runner";
+import {
   evaluateAssistantAccess,
   loadAssistantSettings,
   MAX_PASSCODE_FAILURES,
@@ -615,53 +620,35 @@ function AssistantVoiceRunner({
   const viewOnly = accessLevel === "view";
   const online = showsOnline(server);
 
+  useEffect(
+    () =>
+      useVoiceCall.subscribe((state) => {
+        const activeRequestId = state.request?.id ?? null;
+        if (shouldDismissAssistantAfterCall(callStarted.current, activeRequestId)) {
+          ownedCallId.current = null;
+          dismissAndroidAssistant();
+        } else if (activeRequestId) {
+          ownedCallId.current = activeRequestId;
+        }
+      }),
+    [callStarted, ownedCallId],
+  );
+
   useEffect(() => {
-    if (callStarted.current) return;
-    if (!serversReady || !voiceReady) return;
-    if (!chosenAgent) {
-      const palette = voicePalette([DEFAULT_PALETTE_HEX], dark);
-      const accent = accentHex(palette);
-      updateAndroidAssistantState({
-        title: "OpenBot",
-        caption: t("mobile.assistant.noAgent"),
-        avatarUri: null,
-        palette: flattenPalette(palette),
-        accentFill: accent.fill,
-        accentGlyph: accent.glyph,
-        trailingMode: "none",
-        trailingLabel: "",
-        centerMode: "micOff",
-        centerLabel: t("mobile.assistant.noAgent"),
-        centerPressable: false,
-        closeLabel: t("mobile.chat.liveVoice.end"),
-        level: 0,
-        dark,
-        locked: false,
-      });
-      return;
-    }
-    if (!accessKnown || !online) return;
-    if (viewOnly || !phoneVoiceAvailable || !replyVoiceReady()) {
-      const message = viewOnly ? t("mobile.assistant.viewOnly") : t("mobile.assistant.voiceUnavailable");
-      const palette = agentPalette(chosenAgent, dark);
-      const accent = accentHex(palette);
-      updateAndroidAssistantState({
-        title: chosenAgent.name,
-        caption: message,
-        avatarUri: assistantPicture(chosenAgent, "failed") ?? assistantPicture(chosenAgent, "idle"),
-        palette: flattenPalette(palette),
-        accentFill: accent.fill,
-        accentGlyph: accent.glyph,
-        trailingMode: "none",
-        trailingLabel: "",
-        centerMode: "micOff",
-        centerLabel: message,
-        centerPressable: false,
-        closeLabel: t("mobile.chat.liveVoice.end"),
-        level: 0,
-        dark,
-        locked: false,
-      });
+    if (
+      !chosenAgent ||
+      !shouldStartAssistantCall({
+        callStarted: callStarted.current,
+        serversReady,
+        voiceReady,
+        hasAgent: true,
+        accessKnown,
+        online,
+        viewOnly,
+        phoneVoiceAvailable,
+        replyVoiceReady: replyVoiceReady(),
+      })
+    ) {
       return;
     }
     callStarted.current = true;
@@ -675,8 +662,6 @@ function AssistantVoiceRunner({
     online,
     viewOnly,
     phoneVoiceAvailable,
-    dark,
-    t,
     callStarted,
     ownedCallId,
   ]);
@@ -713,9 +698,66 @@ function AssistantVoiceRunner({
       assistantPicture(activeAgent ?? undefined, mood) ?? assistantPicture(activeAgent ?? undefined, "idle");
 
     if (!live) {
+      const idlePhase = resolveAssistantIdlePhase({
+        serversReady,
+        voiceReady,
+        hasAgent: Boolean(chosenAgent),
+        accessKnown,
+        online,
+        viewOnly,
+        phoneVoiceAvailable,
+        replyVoiceReady: replyVoiceReady(),
+      });
+      if (idlePhase === "noAgent") {
+        const emptyPalette = voicePalette([DEFAULT_PALETTE_HEX], dark);
+        const emptyAccent = accentHex(emptyPalette);
+        updateAndroidAssistantState({
+          title: "OpenBot",
+          caption: t("mobile.assistant.noAgent"),
+          avatarUri: null,
+          palette: flattenPalette(emptyPalette),
+          accentFill: emptyAccent.fill,
+          accentGlyph: emptyAccent.glyph,
+          trailingMode: "none",
+          trailingLabel: "",
+          centerMode: "micOff",
+          centerLabel: t("mobile.assistant.noAgent"),
+          centerPressable: false,
+          closeLabel: t("mobile.chat.liveVoice.end"),
+          level: 0,
+          dark,
+          locked: false,
+        });
+        return;
+      }
+      if (idlePhase === "viewOnly" || idlePhase === "voiceUnavailable") {
+        const message =
+          idlePhase === "viewOnly" ? t("mobile.assistant.viewOnly") : t("mobile.assistant.voiceUnavailable");
+        updateAndroidAssistantState({
+          title,
+          caption: message,
+          avatarUri:
+            assistantPicture(activeAgent ?? undefined, "failed") ?? assistantPicture(activeAgent ?? undefined, "idle"),
+          palette: flattenPalette(palette),
+          accentFill: accent.fill,
+          accentGlyph: accent.glyph,
+          trailingMode: "none",
+          trailingLabel: "",
+          centerMode: "micOff",
+          centerLabel: message,
+          centerPressable: false,
+          closeLabel: t("mobile.chat.liveVoice.end"),
+          level: 0,
+          dark,
+          locked: false,
+        });
+        return;
+      }
+      const statusText =
+        idlePhase === "offline" ? t("mobile.chat.liveVoice.offline") : t("mobile.chat.liveVoice.phase.starting");
       updateAndroidAssistantState({
         title,
-        caption: online ? t("mobile.chat.liveVoice.phase.starting") : t("mobile.chat.liveVoice.offline"),
+        caption: statusText,
         avatarUri,
         palette: flattenPalette(palette),
         accentFill: accent.fill,
@@ -723,7 +765,7 @@ function AssistantVoiceRunner({
         trailingMode: "none",
         trailingLabel: "",
         centerMode: "spinner",
-        centerLabel: t("mobile.chat.liveVoice.phase.starting"),
+        centerLabel: statusText,
         centerPressable: false,
         closeLabel: t("mobile.chat.liveVoice.end"),
         level: 0,
@@ -772,7 +814,19 @@ function AssistantVoiceRunner({
       dark,
       locked: false,
     });
-  }, [activeAgent, mood, dark, online, t]);
+  }, [
+    activeAgent,
+    chosenAgent,
+    serversReady,
+    voiceReady,
+    accessKnown,
+    online,
+    viewOnly,
+    phoneVoiceAvailable,
+    mood,
+    dark,
+    t,
+  ]);
 
   useEffect(() => {
     pushState();
@@ -798,16 +852,6 @@ function AssistantVoiceRunner({
       }),
     [sessionId, ownedCallId],
   );
-
-  useEffect(() => {
-    if (!callStarted.current) return;
-    if (voice.request === null) {
-      ownedCallId.current = null;
-      dismissAndroidAssistant();
-    } else {
-      ownedCallId.current = voice.request.id;
-    }
-  }, [voice.request, callStarted, ownedCallId]);
 
   return null;
 }

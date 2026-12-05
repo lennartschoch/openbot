@@ -10,7 +10,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { reportMobileNotification } from "@/features/analytics/failure-reports";
+import { useAndroidAssistantActive } from "@/features/assistant/android-assistant-native";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
+import { useCarPlayConnected } from "@/features/car-play/car-play-native";
 import { ChannelHistoryRefreshError } from "@/features/channels/model/channel-store";
 import { donateShareTarget } from "@/features/share/model/share-extension";
 import { supportLog } from "@/features/support/model/support-log";
@@ -107,15 +109,19 @@ export function OutboxProvider({ children }: PropsWithChildren) {
       .join("\n"),
   );
   const foreground = useAppForeground();
+  const assistantActive = useAndroidAssistantActive();
+  const carPlayConnected = useCarPlayConnected();
   const callServerId = useVoiceCall((state) =>
-    voiceCallRunsInBackground && state.live?.open ? (state.request?.target.serverId ?? null) : null,
+    (voiceCallRunsInBackground || assistantActive || carPlayConnected) && state.live?.open
+      ? (state.request?.target.serverId ?? null)
+      : null,
   );
   const online = useMemo(() => {
     if (!onlineKey) return NO_SERVERS;
     const servers = onlineKey.split("\n");
-    if (foreground) return new Set(servers);
+    if (foreground || assistantActive || carPlayConnected) return new Set(servers);
     return callServerId && servers.includes(callServerId) ? new Set([callServerId]) : NO_SERVERS;
-  }, [foreground, onlineKey, callServerId]);
+  }, [foreground, assistantActive, carPlayConnected, onlineKey, callServerId]);
   useEffect(() => {
     void store.load();
   }, [store]);

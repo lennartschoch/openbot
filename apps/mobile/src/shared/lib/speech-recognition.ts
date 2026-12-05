@@ -32,6 +32,20 @@ function defaultServiceLocales(module: Recognizer): Promise<string[]> {
   return Promise.race([listed, late]).finally(() => clearTimeout(timer));
 }
 
+export async function ensureSpeechPermission(
+  module: Recognizer,
+  kind: "speech" | "microphone",
+  canPrompt: boolean,
+): Promise<boolean> {
+  const current = await (kind === "speech" ? module.getPermissionsAsync() : module.getMicrophonePermissionsAsync());
+  if (current.granted) return true;
+  if (!canPrompt) return false;
+  const requested = await (kind === "speech"
+    ? module.requestPermissionsAsync()
+    : module.requestMicrophonePermissionsAsync());
+  return requested.granted;
+}
+
 export async function recognitionLocales(module: Recognizer): Promise<SupportedLocales> {
   let onDevice: SupportedLocales | null = null;
   let failure: unknown;

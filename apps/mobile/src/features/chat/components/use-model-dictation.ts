@@ -3,7 +3,7 @@ import { base64ToBytes } from "@openbot/team-client/base64";
 import { referenceFrom } from "@openbot/user-errors";
 import { CodedError } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Linking } from "react-native";
+import { AppState, Linking } from "react-native";
 import { useSharedValue, withTiming } from "react-native-reanimated";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
@@ -16,7 +16,7 @@ import { speechNative } from "@/features/voice/model/speech-native";
 import { transcribeWithVoiceServer, useVoiceServer, VoiceServerError } from "@/features/voice/model/voice-server";
 import { readElevenLabsKey, useVoiceSettings } from "@/features/voice/model/voice-settings";
 import { haptics } from "@/shared/lib/haptics";
-import { speechRecognition } from "@/shared/lib/speech-recognition";
+import { ensureSpeechPermission, speechRecognition } from "@/shared/lib/speech-recognition";
 import { currentText } from "@/shared/lib/text";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import {
@@ -378,11 +378,13 @@ export function useModelDictation({
       const stillCurrent = () => owner === id && session.current === current && phaseRef.current === "starting";
       void (async () => {
         try {
-          const permission = await (engine === "speech"
-            ? recognizer.requestPermissionsAsync()
-            : recognizer.requestMicrophonePermissionsAsync());
+          const granted = await ensureSpeechPermission(
+            recognizer,
+            engine === "speech" ? "speech" : "microphone",
+            AppState.currentState === "active",
+          );
           if (!stillCurrent()) return;
-          if (!permission.granted) {
+          if (!granted) {
             current.ending = "permission_denied";
             settle();
             showNotice(microphoneOffNotice);
