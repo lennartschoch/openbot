@@ -28,9 +28,14 @@ export interface SettingsPort {
   agent: Pick<
     OpenBotDesktopApi["agent"],
     | "listAgents"
+    | "listChannels"
     | "updateAgent"
     | "listAgentNotificationLevels"
     | "setAgentNotificationLevel"
+    | "getNotificationRules"
+    | "setNotificationDefaults"
+    | "setNotificationException"
+    | "removeNotificationException"
     | "onScopedEvent"
     | "onSyncChanged"
   >;

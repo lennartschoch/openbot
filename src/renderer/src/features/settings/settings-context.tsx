@@ -186,6 +186,7 @@ const Settings = createSimpleContext({
     let autoDownloadUpdatesChanged = false;
     let allowRemoteUpdatesChanged = false;
     let autoInstallUpdatesChanged = false;
+    let earlyAccessUpdatesChanged = false;
     let notificationPreferenceChanged = false;
     let busyMessageModeChanged = false;
     let agentDefaultsChanged = false;
@@ -310,6 +311,14 @@ const Settings = createSimpleContext({
           "autoInstallUpdates",
           settingsPort().update.setPreference({ autoInstall: value.autoInstallUpdates }),
           (preference) => preference.autoInstall,
+        );
+      }
+      if (previous.earlyAccessUpdates !== value.earlyAccessUpdates) {
+        earlyAccessUpdatesChanged = true;
+        persistField(
+          "earlyAccessUpdates",
+          settingsPort().update.setPreference({ earlyAccess: value.earlyAccessUpdates }),
+          (preference) => preference.earlyAccess,
         );
       }
       if (
@@ -506,10 +515,12 @@ const Settings = createSimpleContext({
       const unsubscribeUpdates = settingsPort().update.onPreference((preference) => {
         autoDownloadUpdatesChanged = true;
         autoInstallUpdatesChanged = true;
+        earlyAccessUpdatesChanged = true;
         setGeneralSettings((current) => ({
           ...current,
           autoDownloadUpdates: preference.autoDownload,
           autoInstallUpdates: preference.autoInstall,
+          earlyAccessUpdates: preference.earlyAccess,
         }));
       });
       const unsubscribeIsland = settingsPort().dynamicIsland.onPreference((preference) => {
@@ -603,6 +614,7 @@ const Settings = createSimpleContext({
                 ? current.allowRemoteUpdates
                 : preference.allowRemoteUpdates,
               autoInstallUpdates: autoInstallUpdatesChanged ? current.autoInstallUpdates : preference.autoInstall,
+              earlyAccessUpdates: earlyAccessUpdatesChanged ? current.earlyAccessUpdates : preference.earlyAccess,
             }));
           }),
         settingsPort()

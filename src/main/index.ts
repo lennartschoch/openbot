@@ -598,6 +598,7 @@ const {
     !localServerChild && (services?.notificationPreference.get().desktopNotifications ?? true),
   notificationPreviewEnabled: () => services?.notificationPreference.get().messagePreview ?? true,
   ownAgentNotificationLevels: () => services?.agentNotificationLevels.levels(OWNER_NOTIFICATION_KEY) ?? new Map(),
+  ownNotificationRules: () => services?.notificationRules.savedRules(OWNER_NOTIFICATION_KEY) ?? null,
 });
 
 function workingAgents(): AgentSummary[] {
@@ -869,6 +870,7 @@ function registerIpcHandlers({
   computerUsePermissionHelp,
   storageUsage,
   libraryFoldersService,
+  dashboardService,
   workflowFoldersService,
   workflowFiles,
   machineAlerts,
@@ -921,6 +923,7 @@ function registerIpcHandlers({
       },
       openChatWindow: windows.openChatWindow,
       openEmailWindow: windows.openEmailWindow,
+      openDashboardWindow: windows.openDashboardWindow,
       chatWindowTargets: windows.chatWindowTargets,
       trace,
       resources: resourceMonitor,
@@ -1170,6 +1173,7 @@ function registerIpcHandlers({
     ...storageIpcHandlers({
       storage: storageUsage,
       libraryFolders: libraryFoldersService,
+      dashboard: dashboardService,
       machine: machineAlerts,
       providerRuntimes,
       mailbox,
@@ -1183,6 +1187,7 @@ function registerIpcHandlers({
       service,
       sidebarLayout,
       libraryFolders: libraryFoldersService,
+      dashboard: dashboardService,
       sidebarPins,
       host,
       remoteServers,
@@ -1570,6 +1575,7 @@ if (!hasSingleInstanceLock) {
   void app
     .whenReady()
     .then(async () => {
+      hideExceptionErrorBox();
       performance.mark("openbot:when-ready");
       replaceInvalidLinuxSystemLanguages();
       powerMonitor.on("suspend", () => runMarker?.suspend());
