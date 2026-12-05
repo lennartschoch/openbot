@@ -42,14 +42,14 @@ import { useVoiceSettings } from "../model/voice-settings";
 
 const START_WAIT_MS = 4_000;
 const NO_MESSAGES: readonly ConversationMessage[] = [];
-const NO_DELIVERIES: readonly Pick<QueueDelivery, "messageId" | "turnId">[] = [];
+const NO_DELIVERIES: readonly (Pick<QueueDelivery, "messageId" | "turnId"> & { id?: string })[] = [];
 
 type CallConversation = { messages: readonly ConversationMessage[]; activeTurnId: string | null };
 
 interface CallSource {
   conversation: CallConversation | null;
   channel: LiveChannel | null;
-  deliveries: readonly Pick<QueueDelivery, "messageId" | "turnId">[];
+  deliveries: readonly (Pick<QueueDelivery, "messageId" | "turnId"> & { id?: string })[];
   provider: AgentProviderRef | undefined;
   send: (text: string) => OutboxMessage | null;
   display: VoiceCallDisplay;
@@ -102,6 +102,12 @@ function AgentVoiceCall({ request }: { request: VoiceCallRequest }) {
     () => workspace().syncCollections.conversationLogs.retain(serverId, agentId),
     [workspace, serverId, agentId],
   );
+  useEffect(() => {
+    if (!online) return;
+    void workspace()
+      .loadLatestMessages(agentId, serverId)
+      .catch(() => undefined);
+  }, [workspace, serverId, agentId, online]);
   useEffect(() => workspace().syncCollections.queue.retain(serverId, agentId), [workspace, serverId, agentId]);
   const subscribe = useCallback(
     (notify: () => void) => conversationStore.subscribe(agentId, notify),
@@ -265,7 +271,12 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
   const car = useCarPlayConnected();
   const assistant = useAndroidAssistantActive();
   const shown = useShownHere(request.key);
+  const { store: outboxStore } = useOutbox();
   const outboxMessages = useCallOutbox(request.key);
+  const resolveMessageId = useCallback(
+    (clientMessageId: string) => outboxStore.resolvedMessageId(clientMessageId),
+    [outboxStore],
+  );
   const live = useLiveConversation({
     enabled: true,
     online,
@@ -279,6 +290,7 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
     deliveries: source.deliveries,
     outboxMessages,
     send: source.send,
+    resolveMessageId,
     prepareText: sanitizeVoiceTextForPasscode,
     handoffMessageId: request.handoffMessageId,
     onHandoff: source.onHandoff,

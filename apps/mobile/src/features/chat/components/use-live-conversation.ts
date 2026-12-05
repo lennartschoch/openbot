@@ -113,9 +113,10 @@ interface LiveConversationInput {
   conversation: { messages: readonly ConversationMessage[]; activeTurnId: string | null } | null;
   provider: AgentProviderRef | undefined;
   channel: LiveChannel | null;
-  deliveries: readonly Pick<QueueDelivery, "messageId" | "turnId">[];
+  deliveries: readonly (Pick<QueueDelivery, "messageId" | "turnId"> & { id?: string })[];
   outboxMessages: readonly OutboxMessage[];
   send: (text: string) => OutboxMessage | null;
+  resolveMessageId?: (clientMessageId: string) => string | null;
   prepareText?: (text: string) => Promise<string | null>;
   handoffMessageId?: string;
   onHandoff?: (event: AgentHandoffEvent) => void;
@@ -592,7 +593,10 @@ function createController({
       return;
     }
     if (!conversation) return;
-    current.messageId = outboxMessage?.messageId ?? current.messageId;
+    current.messageId =
+      outboxMessage?.messageId ??
+      (current.clientMessageId ? input().resolveMessageId?.(current.clientMessageId) : null) ??
+      current.messageId;
     current.turnId ??= current.messageId ? liveReplyTurn(conversation.messages, deliveries, current.messageId) : null;
     const turnId = current.turnId;
     if (turnId && handoffTimer) {

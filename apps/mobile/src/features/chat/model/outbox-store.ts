@@ -1,5 +1,5 @@
 import { MOBILE_ATTACHMENT_BYTES } from "@openbot/team-client/remote-peer";
-import { stoppedBeforeSend } from "@/features/workspace/model/connection-waits";
+import { stoppedBeforeSend } from "../../workspace/model/connection-waits";
 import type { ChatAttachment } from "../components/use-chat-attachments";
 import {
   type DecodedOutbox,
@@ -93,6 +93,7 @@ export class OutboxStore {
   private readonly holds = new Set<string>();
   private readonly notSentAttempts = new Map<string, number>();
   private readonly notSentTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly resolvedMessageIds = new Map<string, string>();
   private editing: ReadonlySet<string> = new Set();
   private online: ReadonlySet<string> = new Set();
   private storageFailed = false;
@@ -114,6 +115,20 @@ export class OutboxStore {
   };
 
   snapshot = (): OutboxSnapshot => this.snapshotValue;
+
+  resolvedMessageId(clientMessageId: string): string | null {
+    return this.resolvedMessageIds.get(clientMessageId) ?? null;
+  }
+
+  private rememberResolvedMessageId(clientMessageId: string, messageId: string): void {
+    this.resolvedMessageIds.delete(clientMessageId);
+    this.resolvedMessageIds.set(clientMessageId, messageId);
+    while (this.resolvedMessageIds.size > RESOLVED_MESSAGE_ID_LIMIT) {
+      const oldest = this.resolvedMessageIds.keys().next().value;
+      if (oldest === undefined) break;
+      this.resolvedMessageIds.delete(oldest);
+    }
+  }
 
   filesInMemory(clientMessageId: string): readonly ChatAttachment[] {
     return this.memoryFiles.get(clientMessageId) ?? [];
@@ -486,6 +501,7 @@ export class OutboxStore {
     this.finishUpload(clientMessageId);
     this.notSentAttempts.delete(clientMessageId);
     if (result.messageId !== null) {
+      this.rememberResolvedMessageId(clientMessageId, result.messageId);
       this.update(clientMessageId, { state: "sent", messageId: result.messageId });
     } else {
       this.messages = this.messages.filter((message) => message.clientMessageId !== clientMessageId);
@@ -571,6 +587,7 @@ export class OutboxStore {
 const NOT_SENT_RETRY_FIRST_MS = 1_000;
 const NOT_SENT_RETRY_MAX_MS = 16_000;
 const NOT_SENT_RETRY_LIMIT = 6;
+const RESOLVED_MESSAGE_ID_LIMIT = 100;
 
 function notSentRetryDelay(attempt: number): number {
   return Math.min(NOT_SENT_RETRY_FIRST_MS * 2 ** attempt, NOT_SENT_RETRY_MAX_MS);

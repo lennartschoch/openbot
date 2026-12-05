@@ -12,13 +12,13 @@ function partLength(index: number): number {
 
 export function liveReplyTurn(
   messages: readonly ConversationMessage[],
-  deliveries: readonly Pick<QueueDelivery, "messageId" | "turnId">[],
+  deliveries: readonly (Pick<QueueDelivery, "messageId" | "turnId"> & { id?: string })[],
   messageId: string,
 ): string | null {
   const index = messages.findIndex((message) => message.id === messageId);
   const own = messages[index]?.turnId;
   if (own) return own;
-  const delivery = deliveries.find((item) => item.messageId === messageId);
+  const delivery = deliveries.find((item) => item.id === messageId || item.messageId === messageId);
   if (delivery) return delivery.turnId;
   if (index < 0) return null;
   return messages.slice(index + 1).find((message) => message.author === "assistant" && message.turnId)?.turnId ?? null;

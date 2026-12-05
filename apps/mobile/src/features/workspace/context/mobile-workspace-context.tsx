@@ -2234,7 +2234,7 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
         serverAgentIds.current.set(serverId, knownIds);
         const { agentId, revision, threadId } = event.snapshot;
         if (
-          conversationStore.get(agentId) &&
+          (conversationStore.get(agentId) || conversationStore.isObserved(agentId)) &&
           !conversationStore.holdsRevision(agentId, revision, threadId) &&
           conversationStore.invalidate(agentId)
         )
@@ -2247,19 +2247,19 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
           readRefresh.invalidate(serverId);
           applyConversationReads({ [event.page.agentId]: readState });
         } else void refreshConversationReads(serverId).catch(() => undefined);
-        if (conversationStore.get(event.page.agentId)) {
+        if (conversationStore.get(event.page.agentId) || conversationStore.isObserved(event.page.agentId)) {
           conversationStore.applyPage(event.page);
           refreshOpenExchanges(event.page.agentId, serverId);
         }
       } else if (event.type === "conversation-invalidated") {
         if (
-          conversationStore.get(event.agentId) &&
+          (conversationStore.get(event.agentId) || conversationStore.isObserved(event.agentId)) &&
           !conversationStore.holdsRevision(event.agentId, event.revision) &&
           conversationStore.invalidate(event.agentId)
         )
           void loadConversation(event.agentId, serverId, true).catch(() => undefined);
       } else if (event.type === "turn-completed") {
-        if (conversationStore.get(event.agentId)) {
+        if (conversationStore.get(event.agentId) || conversationStore.isObserved(event.agentId)) {
           if (conversationStore.invalidate(event.agentId))
             void loadConversation(event.agentId, serverId).catch(() => undefined);
           else if (!event.quiet && !event.continues) loadFinishedChat(event.agentId, serverId);
@@ -2351,7 +2351,11 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
         void queryClient.cancelQueries({ queryKey }).then(() => queryClient.setQueryData(queryKey, snapshot));
       },
       conversationLog: (serverId, agentId) => {
-        if (kept(serverId) && conversationStore.get(agentId) && conversationStore.invalidate(agentId))
+        if (
+          kept(serverId) &&
+          (conversationStore.get(agentId) || conversationStore.isObserved(agentId)) &&
+          conversationStore.invalidate(agentId)
+        )
           void loadConversation(agentId, serverId, true).catch(() => undefined);
       },
     };
