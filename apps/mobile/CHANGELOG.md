@@ -7,6 +7,14 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.84.0-fork.50] - 2026-12-05
+
+### Fixed
+
+- Android digital assistant no longer dismisses immediately on invocation or overwrites unavailable states with the starting spinner.
+- Background voice dictation and outbox delivery now work while OpenBot runs behind the Android digital assistant overlay.
+- Android `VoiceInteractionSession` now applies its transparent window background and `FLAG_SHOW_WHEN_LOCKED` in `onPrepareShow()`/`onShow()`, and `OpenBotRecognitionService` declares its `android.speech` metadata.
+
 ## [0.84.0-fork.49] - 2026-12-05
 
 ### Added
