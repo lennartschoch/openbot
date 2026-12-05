@@ -6,6 +6,13 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.84.0-fork.49] - 2026-12-05
+
+### Added
+
+- Native Android digital assistant support with a hands-free voice overlay, default agent selection, trusted Bluetooth device unlock by hardware MAC address, and optional local spoken passcode unlock that stays out of agent transcripts.
+- `switch_agent` tool for same-server agent handoff during direct chats and live voice calls, with an intro-only briefing turn and transcript notice. Update the server to the new version to use `switch_agent`.
+
 ## [0.84.0-fork.48] - 2026-12-05
 
 ### Changed

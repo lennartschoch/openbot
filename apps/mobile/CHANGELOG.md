@@ -7,6 +7,13 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.84.0-fork.49] - 2026-12-05
+
+### Added
+
+- Native Android digital assistant support with a hands-free voice overlay, default agent selection, trusted Bluetooth headset unlock by hardware MAC address, and optional local spoken passcode unlock that stays out of agent transcripts.
+- Live voice handoff when an agent runs `switch_agent` to transfer the conversation to another agent on the same server. Update the server to the new version to use `switch_agent`.
+
 ## [0.84.0-fork.48] - 2026-12-05
 
 ### Changed
