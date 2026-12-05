@@ -18,24 +18,30 @@ import java.util.UUID
  */
 object NotificationPresenter {
   fun show(context: Context, sealed: String, sound: String?, sentTime: Long) {
-    val opened = SealedNotification.open(context, sealed)
-    val base = content(context, opened, sound)
+    val keys = SealedNotification.loadKeys(context)
+    val opening = SealedNotification.open(sealed, keys)
+    val opened = opening.notification
+    opening.failure?.let { UnopenedNotifications.record(context, it, keys.servers.size) }
+    if (opened == null && opening.failure == UnopenedReason.KEYS_MISSING) return
+    val identifier = if (opened == null) UnopenedNotifications.IDENTIFIER else UUID.randomUUID().toString()
+    val base = content(context, opened, keys.unreadable, sound)
     // The agent picture is the large icon. Without one, the notification shows as before.
     val avatar = opened?.let { NotificationAvatars.file(context, it.serverId, it.agentId) }
     val shown = if (avatar == null) base else AgentNotificationContent(base, avatar.path)
-    val request = NotificationRequest(UUID.randomUUID().toString(), shown, ChannelAwareTrigger(channelId(sound)))
+    val request = NotificationRequest(identifier, shown, ChannelAwareTrigger(channelId(sound)))
     NotificationsService.receive(context, Notification(request, if (sentTime > 0) Date(sentTime) else Date()))
+    if (opened != null) HostPushRefresh.received(context)
   }
 
-  private fun content(context: Context, opened: OpenedNotification?, sound: String?): NotificationContent {
+  private fun content(context: Context, opened: OpenedNotification?, unreadable: String?, sound: String?): NotificationContent {
     val builder = NotificationContent.Builder()
       .setTitle(opened?.title ?: APP_NAME)
-      .setText(opened?.body)
+      .setText(opened?.body ?: unreadable)
       .setSubtitle(opened?.serverName)
       .setPriority(NotificationPriority.HIGH)
       .setAutoDismiss(true)
     // `expo-notifications` gives the app this object as the notification data.
-    if (opened != null) builder.setBody(opened.data())
+    if (opened != null) builder.setBody(opened.data()).setGroup("${opened.serverId}/${opened.agentId}")
     // Android 8 and later play the sound of the channel. Earlier versions play the sound of the content.
     when {
       sound == null -> builder.setSound(null).setVibrationPattern(null)

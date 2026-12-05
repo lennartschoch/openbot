@@ -266,6 +266,15 @@ release can report where it came from. Resolve conflicts by hand, then run
   `scripts/host-signing-keychain.sh` finds the identity by the same hash. A new certificate must
   change all three, and the SHA-256 table above. Nothing in this repository builds
   `OpenBot-Host-*.pkg` yet, so these three files are unexecuted by CI.
+- `apps/mobile/modules/android-notifications`: upstream owns the module (seal, keys, live updates);
+  the fork keeps `NotificationPresenter.kt`, `AndroidNotificationsModule.kt` and
+  `OpenBotUnifiedPushService.kt`, deletes `OpenBotMessagingService.kt` (FCM), and registers the
+  UnifiedPush service in the manifest instead. Upstream refactors `SealedNotification.open`
+  (now `open(sealed, keys): Opening`); a fork-only presenter must be adapted whenever it moves.
+- `apps/mobile/modules/browser-keys/android/.../BrowserKeysModule.kt`: the fork renames the view
+  property `enabled` to `keysEnabled`, because `BrowserKeysView` extends `LinearLayout` and a
+  Kotlin `var enabled` collides with the inherited `View.setEnabled(boolean)` (upstream merged it
+  uncompilable). Keep the rename; the JS `Prop("enabled")` name is unchanged.
 - `apps/mobile/src/features/app-update/model/app-update.ts`: store links point at this repository.
 - `electron-builder.yml` keeps upstream's `publish.owner`/`repo`. The release workflow overrides
   them on the command line, so the file needs no edit.
