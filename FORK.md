@@ -184,6 +184,10 @@ release can report where it came from. Resolve conflicts by hand, then run
 - `apps/mobile/app.json`: fork identifiers, no `eas.projectId`, updates disabled. The package is
   `com.lennartschoch.openbot`. The scheme stays `openbot`, because the host emits
   `openbot://mobile-connect` QR links and a different scheme would break pairing.
+  `scripts/fork/verify-fork-identity.mjs` enforces this: it runs inside `verifyFork` before a sync
+  or fork-only release is pushed, and in the fork-release workflow before the APK builds. The
+  v0.82.0 sync merge once resolved this file to upstream's side and shipped fork.43 to fork.47
+  with the upstream application id.
 - `apps/mobile/google-services.json` is absent. Push notifications over Firebase Cloud Messaging
   are not part of the fork. Android uses UnifiedPush (`push-notifications-android-v2`) instead.
   Keep the Android endpoint guard (`!(isAndroid ? endpoint : token)`) in

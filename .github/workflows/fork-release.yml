@@ -302,6 +302,11 @@ jobs:
       - name: Apply the fork version
         run: node scripts/fork/apply-version.mjs --version "$FORK_VERSION"
 
+      # A sync merge once resolved apps/mobile/app.json to upstream's side and shipped
+      # fork.43 to fork.47 with the upstream application id. Fail before building.
+      - name: Verify the fork identity in app.json
+        run: node scripts/fork/verify-fork-identity.mjs
+
       - name: Verify fork UnifiedPush and protocol contracts
         run: bun run fork:verify
 
