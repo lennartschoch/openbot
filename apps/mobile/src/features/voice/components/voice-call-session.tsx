@@ -1,8 +1,10 @@
 import type { AgentProviderRef } from "@openbot/contracts/agent-providers";
-import type { ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
+import type { AgentHandoffEvent, ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useAndroidAssistantActive } from "@/features/assistant/android-assistant-native";
+import { sanitizeVoiceTextForPasscode } from "@/features/assistant/model/assistant-settings";
 import { useCarPlayConnected } from "@/features/car-play/car-play-native";
 import { useChannel } from "@/features/channels/components/use-channels";
 import { channelRecipient } from "@/features/channels/model/channel-draft";
@@ -29,6 +31,7 @@ import {
   markGptLiveMissing,
   publishVoiceCall,
   publishVoiceCallDisplay,
+  switchVoiceCall,
   useVoiceCall,
   type VoiceCallDisplay,
   type VoiceCallRequest,
@@ -50,6 +53,7 @@ interface CallSource {
   provider: AgentProviderRef | undefined;
   send: (text: string) => OutboxMessage | null;
   display: VoiceCallDisplay;
+  onHandoff?: (event: AgentHandoffEvent) => void;
 }
 
 export function VoiceCallSession({ request }: { request: VoiceCallRequest }) {
@@ -121,6 +125,12 @@ function AgentVoiceCall({ request }: { request: VoiceCallRequest }) {
   const threadId = stored?.threadId ?? null;
   const threadIds = useMemo(() => (threadId ? [threadId] : []), [threadId]);
   const display = useMemo(() => ({ name, speaker, agentIds, threadIds }), [name, speaker, agentIds, threadIds]);
+  const onHandoff = useCallback(
+    (handoff: AgentHandoffEvent) => {
+      switchVoiceCall({ kind: "agent", serverId, id: handoff.targetAgentId }, handoff.deliveryMessageId);
+    },
+    [serverId],
+  );
   return (
     <VoiceCallRunner
       request={request}
@@ -132,6 +142,7 @@ function AgentVoiceCall({ request }: { request: VoiceCallRequest }) {
         provider: agent?.provider,
         send,
         display,
+        onHandoff,
       }}
     />
   );
@@ -213,7 +224,8 @@ function useCallOutbox(key: string): readonly OutboxMessage[] {
 
 function useCallForeground(): boolean {
   const car = useCarPlayConnected();
-  return useAppForeground() || voiceCallRunsInBackground || car;
+  const assistant = useAndroidAssistantActive();
+  return useAppForeground() || voiceCallRunsInBackground || car || assistant;
 }
 
 function useShownHere(key: string): boolean {
@@ -251,6 +263,7 @@ function GptVoiceCall({ request, online, source }: RunnerProps) {
 function PhoneVoiceCall({ request, online, source }: RunnerProps) {
   const foreground = useCallForeground();
   const car = useCarPlayConnected();
+  const assistant = useAndroidAssistantActive();
   const shown = useShownHere(request.key);
   const outboxMessages = useCallOutbox(request.key);
   const live = useLiveConversation({
@@ -258,7 +271,7 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
     online,
     focused: true,
     foreground,
-    background: voiceCallRunsInBackground || car,
+    background: voiceCallRunsInBackground || car || assistant,
     endsOnBack: shown,
     conversation: source.conversation,
     provider: source.provider,
@@ -266,6 +279,9 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
     deliveries: source.deliveries,
     outboxMessages,
     send: source.send,
+    prepareText: sanitizeVoiceTextForPasscode,
+    handoffMessageId: request.handoffMessageId,
+    onHandoff: source.onHandoff,
   });
   useCallLifecycle(request, live, source.display);
   return null;

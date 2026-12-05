@@ -30,6 +30,7 @@ export const messages = {
   "status.agent.modelSwitchedForRemovedModel": "{previous} ไม่มีให้ใช้แล้ว สลับไปใช้ {model}",
   "status.agent.marketplaceSuggested": "แนะนำแอปในมาร์เก็ตเพลส: {app}",
   "status.agent.settingShown": "แสดงการตั้งค่า: {setting}",
+  "status.agent.switchedAgent": "สลับไปยัง {name} แล้ว",
   "status.agent.channelMemberAdded": "{agent} เพิ่ม {member} เข้าช่องแล้ว ตามคำขอของ {person}",
   "status.agent.channelMemberRemoved": "{agent} นำ {member} ออกจากช่องแล้ว ตามคำขอของ {person}",
   "status.agent.channelInstructionsChanged": "{agent} เปลี่ยนคำสั่งของช่องแล้ว ตามคำขอของ {person}",

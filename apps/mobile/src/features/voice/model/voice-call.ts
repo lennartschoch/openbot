@@ -21,6 +21,7 @@ export interface VoiceCallRequest {
   target: VoiceCallTarget;
   mode: VoiceCallMode;
   startedAt: number;
+  handoffMessageId?: string;
 }
 
 export interface VoiceCallSpeaker {
@@ -52,9 +53,13 @@ export const useVoiceCall = create<VoiceCallState>(() => ({ request: null, live:
 
 let sequence = 0;
 
-export function beginVoiceCall(target: VoiceCallTarget, mode: VoiceCallMode): void {
+export function beginVoiceCall(
+  target: VoiceCallTarget,
+  mode: VoiceCallMode,
+  options?: { handoffMessageId?: string; keepOpen?: boolean },
+): void {
   const running = useVoiceCall.getState().live;
-  if (running?.open && !running.exit) running.end();
+  if (!options?.keepOpen && running?.open && !running.exit) running.end();
   sequence += 1;
   const startedAt = Date.now();
   useVoiceCall.setState({
@@ -64,10 +69,17 @@ export function beginVoiceCall(target: VoiceCallTarget, mode: VoiceCallMode): vo
       target: { kind: target.kind, serverId: target.serverId, id: target.id },
       mode,
       startedAt,
+      ...(options?.handoffMessageId ? { handoffMessageId: options.handoffMessageId } : {}),
     },
     live: null,
     display: null,
   });
+}
+
+export function switchVoiceCall(target: VoiceCallTarget, handoffMessageId: string): void {
+  const current = useVoiceCall.getState().request;
+  if (!current) return;
+  beginVoiceCall(target, "phone", { handoffMessageId, keepOpen: true });
 }
 
 export function publishVoiceCall(id: string, live: LiveConversation): void {

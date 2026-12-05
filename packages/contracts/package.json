@@ -300,6 +300,7 @@
     "./team-protocol/chat-colors-v1": "./src/team-protocol/chat-colors-v1.ts",
     "./team-protocol/agent-voices-v1": "./src/team-protocol/agent-voices-v1.ts",
     "./team-protocol/whatsapp-connector-v1": "./src/team-protocol/whatsapp-connector-v1.ts",
+    "./team-protocol/agent-handoff-v1": "./src/team-protocol/agent-handoff-v1.ts",
     "./team-protocol/agent-hidden-v1": "./src/team-protocol/agent-hidden-v1.ts",
     "./team-protocol/agent-notification-levels-v1": "./src/team-protocol/agent-notification-levels-v1.ts",
     "./team-protocol/notification-rules-v1": "./src/team-protocol/notification-rules-v1.ts",

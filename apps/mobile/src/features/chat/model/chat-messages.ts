@@ -32,6 +32,7 @@ import type {
 } from "@openbot/contracts/ipc";
 import {
   AGENT_INSTRUCTIONS_CHANGE_ITEM_TYPE,
+  agentHandoffEvent,
   CONVERSATION_MEMORY_CHANGES_ITEM_TYPE,
   CONVERSATION_PLAN_ITEM_TYPE,
   CONVERSATION_SUBAGENTS_ITEM_TYPE,
@@ -71,6 +72,7 @@ export type ChatNoticeKind =
   | "model-switch"
   | "channel-change"
   | "vault-change"
+  | "agent-handoff"
   | "plan-continuation"
   | "sign-in-failure"
   | "instructions-change"
@@ -563,6 +565,7 @@ function noticeKind(message: ConversationMessage): { notice: ChatNoticeKind; url
   if (modelSwitchReason(message)) return { notice: "model-switch" };
   if (isChannelChangeMarker(message)) return { notice: "channel-change" };
   if (isVaultChangeMarker(message)) return { notice: "vault-change" };
+  if (agentHandoffEvent(message)) return { notice: "agent-handoff" };
   if (isPlanContinuationMarker(message)) return { notice: "plan-continuation" };
   if (signInFailureProvider(message)) return { notice: "sign-in-failure" };
   if (message.author === "system" && message.itemType === AGENT_INSTRUCTIONS_CHANGE_ITEM_TYPE)

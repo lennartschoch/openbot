@@ -20,6 +20,7 @@ export const messages = {
   "status.agent.modelSwitchedForRemovedModel": "{previous} は利用できなくなりました。{model} に切り替えました。",
   "status.agent.marketplaceSuggested": "マーケットプレイスのアプリを提案しました: {app}。",
   "status.agent.settingShown": "設定を表示しました: {setting}。",
+  "status.agent.switchedAgent": "{name} に切り替えました。",
   "status.agent.channelMemberAdded": "{agent} が {member} をチャンネルに追加しました。{person} の依頼です。",
   "status.agent.channelMemberRemoved": "{agent} が {member} をチャンネルから外しました。{person} の依頼です。",
   "status.agent.channelInstructionsChanged": "{agent} がチャンネルの指示を変更しました。{person} の依頼です。",

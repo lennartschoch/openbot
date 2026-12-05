@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
+  AGENT_HANDOFF_ITEM_TYPE_PREFIX,
   AGENT_WELCOME_ITEM_TYPE,
   type AgentAccessLevel,
   agentAccessRank,
@@ -31,6 +32,7 @@ import {
   type UpdateAgentInput,
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isBoolean, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
+import { AGENT_HANDOFF_CAPABILITY } from "@openbot/contracts/team-protocol/agent-handoff-v1";
 import { teamProtocolCapabilityLimit } from "@openbot/contracts/team-protocol/capability-limits";
 import {
   CHANNEL_BROWSER_CAPABILITY,
@@ -200,6 +202,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
   excludeHostedSiteEvents: boolean;
   excludeRoutineQuietAnswers: boolean;
   excludeSettingLinks?: boolean;
+  excludeAgentHandoffs?: boolean;
 } {
   return {
     excludeRoutineEvents: !capabilities.has("routine-event-markers"),
@@ -207,6 +210,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
     excludeHostedSiteEvents: !capabilities.has("hosted-site-event-markers"),
     excludeRoutineQuietAnswers: !capabilities.has(ROUTINE_QUIET_ANSWERS_CAPABILITY),
     excludeSettingLinks: !capabilities.has(SETTING_LINK_MARKERS_CAPABILITY),
+    excludeAgentHandoffs: !capabilities.has(AGENT_HANDOFF_CAPABILITY),
   };
 }
 
@@ -222,6 +226,7 @@ export function markerSupported(itemType: string | undefined, capabilities: Read
     return capabilities.has("hosted-site-event-markers");
   }
   if (itemType?.startsWith(SETTING_LINK_ITEM_TYPE_PREFIX)) return capabilities.has(SETTING_LINK_MARKERS_CAPABILITY);
+  if (itemType?.startsWith(AGENT_HANDOFF_ITEM_TYPE_PREFIX)) return capabilities.has(AGENT_HANDOFF_CAPABILITY);
   return true;
 }
 

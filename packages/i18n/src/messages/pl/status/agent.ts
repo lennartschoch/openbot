@@ -20,6 +20,7 @@ export const messages = {
   "status.agent.modelSwitchedForRemovedModel": "Model {previous} nie jest już dostępny. Przełączono na {model}.",
   "status.agent.marketplaceSuggested": "Zaproponowano aplikację z Marketplace: {app}.",
   "status.agent.settingShown": "Pokazano ustawienie: {setting}.",
+  "status.agent.switchedAgent": "Przełączono na {name}.",
   "status.agent.channelMemberAdded": "Agent {agent} dodał {member} do kanału. Prośba od: {person}.",
   "status.agent.channelMemberRemoved": "Agent {agent} usunął {member} z kanału. Prośba od: {person}.",
   "status.agent.channelInstructionsChanged": "Agent {agent} zmienił instrukcje kanału. Prośba od: {person}.",

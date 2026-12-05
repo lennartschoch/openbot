@@ -1,6 +1,8 @@
 import type { AgentProviderRef } from "@openbot/contracts/agent-providers";
 import { isProgressBubbleItemId } from "@openbot/contracts/conversation-narration";
 import {
+  type AgentHandoffEvent,
+  agentHandoffEvent,
   type ChannelMessage,
   type ChannelTask,
   type ConversationMessage,
@@ -43,6 +45,7 @@ import type { OutboxMessage } from "../model/outbox";
 import { useVoiceDictation, type VoiceDictation } from "./use-voice-dictation";
 
 const REPLY_GRACE_MS = 5_000;
+const HANDOFF_WAIT_MS = 15_000;
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 export const PRESENCE_OPEN = { duration: 460, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
 export const PRESENCE_CLOSE = { duration: 400, easing: EASE_OUT, reduceMotion: ReduceMotion.System };
@@ -90,6 +93,7 @@ interface PendingReply {
   messageId: string | null;
   turnId: string | null;
   endedAt: number | null;
+  handoff: AgentHandoffEvent | null;
   channel: { known: ReadonlySet<string>; knownTasks: ReadonlySet<string>; namedId: string | null } | null;
 }
 
@@ -112,6 +116,9 @@ interface LiveConversationInput {
   deliveries: readonly Pick<QueueDelivery, "messageId" | "turnId">[];
   outboxMessages: readonly OutboxMessage[];
   send: (text: string) => OutboxMessage | null;
+  prepareText?: (text: string) => Promise<string | null>;
+  handoffMessageId?: string;
+  onHandoff?: (event: AgentHandoffEvent) => void;
 }
 
 interface LiveConversationState {
@@ -314,6 +321,9 @@ function createController({
   let watching = false;
   let interruption: { reply: string; timer: ReturnType<typeof setTimeout> } | null = null;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let handoffTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingHandoff: AgentHandoffEvent | null = null;
+  const handledHandoffs = new Set<string>();
   let sessionListened = false;
   let cueStarted = false;
   let previousRecognizerPhase: VoiceDictation["phase"] = "idle";
@@ -403,8 +413,19 @@ function createController({
   function clearTimers(): void {
     if (pauseTimer) clearTimeout(pauseTimer);
     if (graceTimer) clearTimeout(graceTimer);
+    if (handoffTimer) clearTimeout(handoffTimer);
     pauseTimer = null;
     graceTimer = null;
+    handoffTimer = null;
+  }
+
+  function finishWithHandoff(): boolean {
+    const next = pendingHandoff;
+    if (!next) return false;
+    pendingHandoff = null;
+    handledHandoffs.add(next.deliveryMessageId);
+    input().onHandoff?.(next);
+    return true;
   }
 
   function stopSpeaking(): void {
@@ -423,6 +444,7 @@ function createController({
     clearTimers();
     stopSpeaking();
     pending = null;
+    pendingHandoff = null;
   }
 
   function listen(): void {
@@ -458,6 +480,27 @@ function createController({
       listen();
       return;
     }
+    const prepare = input().prepareText;
+    if (prepare) {
+      const own = generation;
+      void prepare(text)
+        .then((prepared) => {
+          if (own !== generation || !open) return;
+          if (!prepared?.trim()) {
+            listen();
+            return;
+          }
+          deliverPrepared(prepared.trim());
+        })
+        .catch(() => {
+          if (own === generation && open) listen();
+        });
+      return;
+    }
+    deliverPrepared(text);
+  }
+
+  function deliverPrepared(text: string): void {
     const message = input().send(text);
     if (!message) {
       listen();
@@ -471,6 +514,7 @@ function createController({
       messageId: message.messageId,
       turnId: null,
       endedAt: null,
+      handoff: null,
       channel: room
         ? {
             known: new Set(room.messages.map((entry) => entry.id)),
@@ -500,7 +544,8 @@ function createController({
           if (!interruption) setCaption(part);
         },
         onDone: () => {
-          if (own === generation && open) listen();
+          if (own !== generation || !open) return;
+          if (!finishWithHandoff()) listen();
         },
         onError: (failure, reason) => {
           if (own !== generation || !open) return;
@@ -517,7 +562,7 @@ function createController({
 
   function endWithoutAnswer(): void {
     if (!reading) {
-      listen();
+      if (!finishWithHandoff()) listen();
       return;
     }
     pending = null;
@@ -534,7 +579,9 @@ function createController({
   ): void {
     const current = pending;
     if (!current || (phase !== "thinking" && phase !== "speaking")) return;
-    const outboxMessage = outboxMessages.find((message) => message.clientMessageId === current.clientMessageId);
+    const outboxMessage = current.clientMessageId
+      ? outboxMessages.find((message) => message.clientMessageId === current.clientMessageId)
+      : undefined;
     if (outboxMessage && (outboxMessage.state === "failed" || outboxMessage.returned || outboxMessage.stopped)) {
       listen();
       update({ caption: outboxMessage.text, error: currentText().t("mobile.chat.liveVoice.notSent") });
@@ -548,6 +595,21 @@ function createController({
     current.messageId = outboxMessage?.messageId ?? current.messageId;
     current.turnId ??= current.messageId ? liveReplyTurn(conversation.messages, deliveries, current.messageId) : null;
     const turnId = current.turnId;
+    if (turnId && handoffTimer) {
+      clearTimeout(handoffTimer);
+      handoffTimer = null;
+    }
+    if (turnId && !current.handoff) {
+      for (const message of conversation.messages) {
+        if (message.turnId !== turnId) continue;
+        const handoff = agentHandoffEvent(message);
+        if (handoff && !handledHandoffs.has(handoff.deliveryMessageId)) {
+          current.handoff = handoff;
+          pendingHandoff = handoff;
+          break;
+        }
+      }
+    }
     const active = turnId !== null && conversation.activeTurnId === turnId;
     if (
       readIds.some(
@@ -598,6 +660,10 @@ function createController({
       current.endedAt = null;
       if (graceTimer) clearTimeout(graceTimer);
       graceTimer = null;
+      return;
+    }
+    if (current.handoff) {
+      endWithoutAnswer();
       return;
     }
     if (current.endedAt !== null) return;
@@ -746,7 +812,24 @@ function createController({
         result: "succeeded",
       });
       presence.set(withTiming(1, PRESENCE_OPEN));
-      if (online) listen();
+      const handoffMessageId = input().handoffMessageId;
+      if (online && handoffMessageId) {
+        const own = generation;
+        pending = {
+          clientMessageId: "",
+          messageId: handoffMessageId,
+          turnId: null,
+          endedAt: null,
+          handoff: null,
+          channel: null,
+        };
+        setPhase("thinking");
+        handoffTimer = setTimeout(() => {
+          handoffTimer = null;
+          if (own === generation && open && pending && !pending.turnId) listen();
+        }, HANDOFF_WAIT_MS);
+        followReply();
+      } else if (online) listen();
       else {
         phase = "listening";
         connection(false);

@@ -376,9 +376,27 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
 
   useEffect(() => {
     if (!flow || (flow.kind !== "call" && flow.kind !== "channel") || !callsTarget(flow)) return;
+    if (
+      flow.kind === "call" &&
+      voice.request?.handoffMessageId &&
+      voice.request.target.kind === "agent" &&
+      voice.request.target.serverId === flow.serverId &&
+      voice.request.target.id !== flow.agentId
+    ) {
+      const targetAgent = agentOfRef.current(flow.serverId, voice.request.target.id);
+      if (targetAgent) {
+        setFlow({
+          ...flow,
+          agentId: targetAgent.id,
+          name: targetAgent.name,
+          started: false,
+        });
+        return;
+      }
+    }
     if (matching && !flow.started) setFlow({ ...flow, started: true });
     else if (!matching && flow.started) setFlow(null);
-  }, [matching, flow, setFlow]);
+  }, [matching, flow, setFlow, voice.request]);
 
   useEffect(() => {
     void loadCarVoiceProfile().catch(() => undefined);

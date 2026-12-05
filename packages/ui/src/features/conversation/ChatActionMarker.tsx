@@ -1070,6 +1070,7 @@ function markerLabel(
     marker.kind === "model-switch" ||
     marker.kind === "channel-change" ||
     marker.kind === "vault-change" ||
+    marker.kind === "agent-handoff" ||
     marker.kind === "plan-continuation" ||
     marker.kind === "no-answer" ||
     marker.kind === "instructions-change" ||
@@ -1163,6 +1164,7 @@ function markerAccessibleLabel(
     marker.kind === "model-switch" ||
     marker.kind === "channel-change" ||
     marker.kind === "vault-change" ||
+    marker.kind === "agent-handoff" ||
     marker.kind === "plan-continuation" ||
     marker.kind === "no-answer" ||
     marker.kind === "instructions-change" ||

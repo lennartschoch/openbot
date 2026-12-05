@@ -203,6 +203,8 @@ import { agentInitialMessage, type NewAgentInput } from "@/features/agents/model
 import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
 import { trackWorkspaceActions } from "@/features/analytics/workspace-actions";
+import { useAndroidAssistantActive } from "@/features/assistant/android-assistant-native";
+import { AndroidAssistantSync } from "@/features/assistant/assistant-sync";
 import { fetchMobileAccount } from "@/features/auth/api/account-fetch";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { decodeMobileBrowserTabs, mobileHttpSignIns } from "@/features/browser/model/browser-tabs";
@@ -548,6 +550,7 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
   const foreground = useAppForeground();
   const watchAwake = useWatchAwake();
   const carPlayConnected = useCarPlayConnected();
+  const assistantActive = useAndroidAssistantActive();
   const voiceCallServerId = useVoiceCall((state) =>
     voiceCallRunsInBackground && state.live?.open ? (state.request?.target.serverId ?? null) : null,
   );
@@ -579,7 +582,13 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
       return allSettled(cacheWrites.current);
     },
   });
-  const live = foreground || backgroundRefreshing || watchAwake || carPlayConnected || voiceCallServerId !== null;
+  const live =
+    foreground ||
+    backgroundRefreshing ||
+    watchAwake ||
+    carPlayConnected ||
+    assistantActive ||
+    voiceCallServerId !== null;
   const firstConnectionTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [sidebarByServer, setSidebarByServer] = useState<
     Record<string, { layout: SidebarLayoutSnapshot | null; error: string | null; stale?: boolean }>
@@ -3535,6 +3544,14 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
             agents={directoryAgents}
             preferences={visiblePreferences}
           />
+          <AndroidAssistantSync
+            apiUrl={session.apiUrl}
+            userId={session.user.id}
+            servers={orderedServers}
+            serversReady={serverDirectoryState === "ready"}
+            agents={directoryAgents}
+            preferences={visiblePreferences}
+          />
           <WidgetSync
             servers={orderedServers}
             serversReady={serverDirectoryState === "ready"}
@@ -3556,6 +3573,7 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
                 backgroundRefreshing ||
                 watchAwake ||
                 carPlayConnected ||
+                assistantActive ||
                 server.id === voiceCallServerId ||
                 server.id === shortcutVoiceServerId
               }

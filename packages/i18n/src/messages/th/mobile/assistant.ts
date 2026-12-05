@@ -1,0 +1,53 @@
+import type { PartialTranslation } from "../../../message";
+import type { messages as source } from "../../en/mobile/assistant";
+
+export const messages = {
+  "mobile.assistant.settings.title": "ผู้ช่วย",
+  "mobile.assistant.settings.unsupported": "ผู้ช่วย Android ใช้งานได้บนอุปกรณ์ Android เท่านั้น",
+  "mobile.assistant.settings.systemTitle": "ผู้ช่วยระบบ",
+  "mobile.assistant.settings.systemFooter":
+    "เลือก OpenBot เป็นผู้ช่วยดิจิทัลเริ่มต้น หากต้องการใช้จากชุดหูฟังขณะล็อกหน้าจอ ให้อนุญาตผู้ช่วยบนหน้าจอล็อกในการตั้งค่า Android ด้วย",
+  "mobile.assistant.settings.defaultAssistant": "ผู้ช่วยดิจิทัลเริ่มต้น",
+  "mobile.assistant.settings.defaultOn": "OpenBot",
+  "mobile.assistant.settings.defaultOff": "ไม่ได้ตั้งค่า",
+  "mobile.assistant.settings.agentTitle": "เอเจนต์เริ่มต้น",
+  "mobile.assistant.settings.agentFooter": "เอเจนต์นี้จะตอบก่อนเมื่อเรียกผู้ช่วย คุณสามารถบอกให้สลับไปยังเอเจนต์อื่นบนเซิร์ฟเวอร์เดียวกันได้",
+  "mobile.assistant.settings.defaultAgent": "เอเจนต์",
+  "mobile.assistant.settings.agentAuto": "ตัวแรกที่พร้อมใช้",
+  "mobile.assistant.bluetooth.title": "อุปกรณ์ Bluetooth ที่เชื่อถือ",
+  "mobile.assistant.bluetooth.footer":
+    "เมื่อเชื่อมต่อชุดหูฟังที่จับคู่ไว้รายการใดรายการหนึ่งอยู่ ผู้ช่วยจะปลดล็อกแบบแฮนด์ฟรีได้ โดยตรวจสอบจากที่อยู่ MAC ของฮาร์ดแวร์ Bluetooth เท่านั้น",
+  "mobile.assistant.bluetooth.allowPermission": "อนุญาตการเข้าถึง Bluetooth",
+  "mobile.assistant.bluetooth.addDevice": "เพิ่มอุปกรณ์ที่เชื่อถือ",
+  "mobile.assistant.bluetooth.requirePasscode": "ยังคงต้องใช้รหัสเสียง",
+  "mobile.assistant.bluetooth.removeTitle": "ลบ {name} หรือไม่?",
+  "mobile.assistant.bluetooth.removeBody": "{address} จะไม่สามารถปลดล็อกผู้ช่วยขณะเครื่องหรือ OpenBot ล็อกอยู่ได้อีก",
+  "mobile.assistant.bluetooth.pairedTitle": "อุปกรณ์เสียงที่จับคู่แล้ว",
+  "mobile.assistant.bluetooth.pairedFooter": "จับคู่ชุดหูฟังในการตั้งค่า Bluetooth ของ Android ก่อน จากนั้นแตะที่นี่เพื่อเชื่อถือที่อยู่ MAC",
+  "mobile.assistant.bluetooth.nonePaired": "ไม่พบอุปกรณ์เสียง Bluetooth ที่จับคู่ไว้",
+  "mobile.assistant.bluetooth.connected": "เชื่อมต่อแล้ว",
+  "mobile.assistant.bluetooth.refresh": "รีเฟรชอุปกรณ์",
+  "mobile.assistant.passcode.title": "รหัสผ่านเสียง",
+  "mobile.assistant.passcode.footer":
+    "วลีพูดเสริมสำหรับปลดล็อกผู้ช่วยขณะล็อกและไม่ได้เชื่อมต่อชุดหูฟัง Bluetooth ที่เชื่อถือ ตรวจสอบภายในเครื่องนี้เท่านั้น",
+  "mobile.assistant.passcode.setup": "ตั้งรหัสผ่านเสียง",
+  "mobile.assistant.passcode.change": "เปลี่ยนรหัสผ่านเสียง",
+  "mobile.assistant.passcode.set": "เปิด",
+  "mobile.assistant.passcode.off": "ปิด",
+  "mobile.assistant.passcode.remove": "ลบรหัสผ่านเสียง",
+  "mobile.assistant.passcode.removeTitle": "ลบรหัสผ่านเสียงหรือไม่?",
+  "mobile.assistant.passcode.removeBody":
+    "หากไม่มีรหัสผ่านเสียง ผู้ช่วยจะทำงานเฉพาะเมื่อปลดล็อกแล้วหรือเชื่อมต่อกับอุปกรณ์ Bluetooth ที่เชื่อถือเท่านั้น",
+  "mobile.assistant.passcode.fieldLabel": "รหัสผ่านแบบพูด",
+  "mobile.assistant.passcode.placeholder": "คำง่ายๆ สองหรือสามคำ",
+  "mobile.assistant.passcode.hint": "ใช้อย่างน้อย 3 ตัวอักษรหรือตัวเลข ไม่คำนึงถึงเครื่องหมายวรรคตอนและตัวพิมพ์เล็กใหญ่",
+  "mobile.assistant.passcode.saveFailed": "ไม่สามารถบันทึกรหัสผ่านเสียงได้",
+  "mobile.assistant.passcode.say": "พูดรหัสผ่านของคุณ",
+  "mobile.assistant.passcode.checking": "กำลังตรวจสอบรหัสผ่าน…",
+  "mobile.assistant.passcode.wrong": "รหัสผ่านไม่ถูกต้อง ลองอีกครั้ง",
+  "mobile.assistant.passcode.lockedOut": "ลองผิดหลายครั้งเกินไป ปลดล็อก OpenBot เพื่อดำเนินการต่อ",
+  "mobile.assistant.locked.unlockFirst": "ปลดล็อก OpenBot ก่อน",
+  "mobile.assistant.noAgent": "เลือกเอเจนต์ใน OpenBot ก่อน",
+  "mobile.assistant.viewOnly": "เอเจนต์นี้ดูได้อย่างเดียว",
+  "mobile.assistant.voiceUnavailable": "ตั้งค่าเสียงโทรศัพท์ในการตั้งค่าเสียงของ OpenBot ก่อน",
+} as const satisfies PartialTranslation<typeof source>;

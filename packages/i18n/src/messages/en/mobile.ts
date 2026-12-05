@@ -2,6 +2,7 @@ import type { MessageCatalog } from "../../message";
 import { messages as mobileAgent } from "./mobile/agent";
 import { messages as mobileApp } from "./mobile/app";
 import { messages as mobileAppLock } from "./mobile/appLock";
+import { messages as mobileAssistant } from "./mobile/assistant";
 import { messages as mobileAuth } from "./mobile/auth";
 import { messages as mobileBrowser } from "./mobile/browser";
 import { messages as mobileCar } from "./mobile/car";
@@ -28,6 +29,7 @@ export const enMobile = {
   ...source,
   ...mobileApp,
   ...mobileAppLock,
+  ...mobileAssistant,
   ...mobileChat,
   ...mobileBrowser,
   ...mobileSearch,

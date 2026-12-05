@@ -32,6 +32,10 @@ export default function SettingsLayout() {
       <Stack.Screen name="quick-actions" options={{ title: t("mobile.settings.quickActions.title") }} />
       <Stack.Screen name="shortcuts" options={{ title: t("mobile.settings.shortcuts.title") }} />
       <Stack.Screen name="shortcut-agent" options={{ title: t("mobile.settings.shortcuts.agent") }} />
+      <Stack.Screen name="assistant" options={{ title: t("mobile.assistant.settings.title") }} />
+      <Stack.Screen name="assistant-agent" options={{ title: t("mobile.assistant.settings.defaultAgent") }} />
+      <Stack.Screen name="assistant-bluetooth" options={{ title: t("mobile.assistant.bluetooth.title") }} />
+      <Stack.Screen name="assistant-passcode" options={{ title: t("mobile.assistant.passcode.title") }} />
       <Stack.Screen name="haptics" options={{ title: t("mobile.settings.feedback.haptics") }} />
       <Stack.Screen name="agents" options={{ title: t("mobile.settings.agents.title") }} />
       <Stack.Screen name="agent-defaults" options={{ title: t("mobile.settings.agents.title") }} />

@@ -108,6 +108,7 @@ const NOTICE_ICONS = {
   "model-switch": ArrowLeftRight,
   "channel-change": Hash,
   "vault-change": KeyRound,
+  "agent-handoff": ArrowLeftRight,
   "plan-continuation": ListChecks,
   "sign-in-failure": LogIn,
   "instructions-change": FileText,

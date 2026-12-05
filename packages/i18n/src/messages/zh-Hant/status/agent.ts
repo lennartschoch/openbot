@@ -20,6 +20,7 @@ export const messages = {
   "status.agent.modelSwitchedForRemovedModel": "{previous} 已不可用，已切換到 {model}。",
   "status.agent.marketplaceSuggested": "推薦了一個市場應用：{app}。",
   "status.agent.settingShown": "顯示了一個設定：{setting}。",
+  "status.agent.switchedAgent": "已切換到 {name}。",
   "status.agent.channelMemberAdded": "{agent} 已把 {member} 加入該頻道，這是 {person} 的請求。",
   "status.agent.channelMemberRemoved": "{agent} 已把 {member} 移出該頻道，這是 {person} 的請求。",
   "status.agent.channelInstructionsChanged": "{agent} 已修改頻道指令，這是 {person} 的請求。",

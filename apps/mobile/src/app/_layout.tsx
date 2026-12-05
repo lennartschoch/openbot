@@ -21,6 +21,10 @@ import { markStartup } from "@/features/analytics/startup-timing";
 import { AppLockOverlay } from "@/features/app-lock/components/app-lock-overlay";
 import { installAppLock } from "@/features/app-lock/model/app-lock";
 import { UpdateRequiredOverlay } from "@/features/app-update/components/update-required-overlay";
+import { installAndroidAssistant, resetAndroidAssistant } from "@/features/assistant/android-assistant-native";
+import { SignedOutAssistantGuard } from "@/features/assistant/assistant-sync";
+import { resetAssistantPictures } from "@/features/assistant/model/assistant-pictures";
+import { resetAssistantSettingsMemory } from "@/features/assistant/model/assistant-settings";
 import { DevelopmentConnectLinkHandler } from "@/features/auth/components/development-connect-link-handler";
 import { MobileSessionProvider, useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { backgroundRefreshNative } from "@/features/background-refresh/background-refresh-native";
@@ -92,6 +96,7 @@ installQuickActions();
 installShortcuts();
 installWatch();
 installCarPlay();
+installAndroidAssistant();
 installAppLock();
 installNotificationHandler();
 backgroundRefreshNative?.install();
@@ -163,6 +168,9 @@ function RootNavigator() {
     resetNotificationAvatars();
     resetWatch();
     resetCarPlay(signedOutCarSnapshot(currentText()));
+    resetAndroidAssistant();
+    resetAssistantPictures();
+    resetAssistantSettingsMemory();
     resetWidgets();
   }, [loading, session]);
 
@@ -223,6 +231,7 @@ function RootNavigator() {
         <ThemeSweep />
         <UpdateRequiredOverlay />
         <AppLockOverlay />
+        {!loading && !session ? <SignedOutAssistantGuard /> : null}
       </View>
     </SplashContentReadyContext.Provider>
   );

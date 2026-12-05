@@ -278,6 +278,16 @@ export const sendToChannelToolSchema = z.strictObject({
   paths: z.array(z.string().min(1).max(INPUT_LIMITS.path)).max(INPUT_LIMITS.attachments).optional(),
 });
 
+export const switchAgentToolSchema = z.strictObject({
+  agentId: z.string().trim().min(1).max(INPUT_LIMITS.identifier).describe("The target agent id from list_agents."),
+  briefing: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4_000)
+    .describe("A concise summary of what the user wants and the context the target agent needs."),
+});
+
 export const MARKETPLACE_APP_IDS: readonly string[] = [
   ...pluginCatalog.plugins.map((plugin) => plugin.slug),
   ...CONNECTOR_IDS,
@@ -878,6 +888,12 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
         .optional(),
       pinned: z.boolean().describe("False to unpin. Default true.").optional(),
     },
+  },
+  {
+    name: "switch_agent",
+    description:
+      "Hand the user's live conversation over to another local OpenBot agent on this server when the user asks to talk to that agent or switch agents. Call list_agents first to find the agentId, and pass a concise briefing. The target agent will introduce itself briefly, propose a next step, and wait for the user to confirm before starting work. Use send_message for background delegation instead.",
+    shape: switchAgentToolSchema.shape,
   },
   {
     name: "send_message",

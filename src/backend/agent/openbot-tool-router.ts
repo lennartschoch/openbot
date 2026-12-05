@@ -60,6 +60,7 @@ import {
   type AgentPermissionLevel,
   agentAccessRank,
   agentComputerUseEnabled,
+  agentHandoffItemType,
   agentMemoryEnabled,
   agentNewChatAllowed,
   agentPermissionLevel,
@@ -120,6 +121,7 @@ import {
   sendToChannelToolSchema,
   serverInstallCommandToolSchema,
   setBackdropToolSchema,
+  switchAgentToolSchema,
   webSearchToolSchema,
 } from "../openbot-tools";
 import { PASSWORD_MANAGER_BRANDS } from "../password-vault";
@@ -1099,6 +1101,7 @@ export class OpenBotToolRouter {
               tool === "organize_library" ||
               tool === "dashboard" ||
               tool === "send_message" ||
+              tool === "switch_agent" ||
               tool === "messaging_post" ||
               tool === "web_search" ||
               tool === "list_sites" ||
@@ -2763,6 +2766,7 @@ export class OpenBotToolRouter {
       });
     }
 
+    if (params.tool === "switch_agent") return yield* this.#switchAgent(params, senderAgentId, executionThreadId);
     if (params.tool === "send_feedback") return yield* this.#sendFeedback(client, request, params, senderAgentId);
     if (params.tool === "withdraw_feedback")
       return yield* this.#withdrawFeedback(client, request, params, senderAgentId);
@@ -3565,7 +3569,12 @@ export class OpenBotToolRouter {
       itemType: string;
       text: string;
       eventType: string;
-      detail: { appId: string } | { mcpServerId: string } | { settingId: string } | Record<string, never>;
+      detail:
+        | { appId: string }
+        | { mcpServerId: string }
+        | { settingId: string }
+        | { targetAgentId: string; messageId: string }
+        | Record<string, never>;
     },
   ): void {
     const snapshot = structuredClone(this.#conversation.ensureSnapshot(agentId, threadId));
@@ -4030,6 +4039,83 @@ export class OpenBotToolRouter {
     Effect.uninterruptible,
   );
 
+  readonly #switchAgent = Effect.fn("OpenBotToolRouter.switchAgent")(
+    function* (
+      this: OpenBotToolRouter,
+      params: DynamicToolCallParams,
+      senderAgentId: string,
+      executionThreadId: string,
+    ): Effect.fn.Return<OpenBotToolResponse, ToolOperationFailed> {
+      if (this.#channels.store.channelForThread(executionThreadId)) {
+        return openBotToolFailure("switch_agent works only in a direct chat with the user, not in a channel.");
+      }
+      const { messagingReturn } = this.#turnRequestContext(senderAgentId, params.turnId);
+      if (messagingReturn || this.#messaging.store.linkForThread(executionThreadId)) {
+        return openBotToolFailure("switch_agent works only inside OpenBot chats, not in external messaging apps.");
+      }
+      const args = switchAgentToolSchema.parse(params.arguments ?? {}, { reportInput: true });
+      if (args.agentId === senderAgentId) {
+        throw new Error("You are already talking to the user.");
+      }
+      const requesterIds = this.#memberRequesters(senderAgentId, params.turnId);
+      const agents = this.#reachableAgents(senderAgentId, requesterIds);
+      const targetAgent = agents.find((candidate) => candidate.id === args.agentId);
+      if (!targetAgent) {
+        throw new Error(
+          unknownAgentMessage(
+            args.agentId,
+            agents.filter((candidate) => candidate.id !== senderAgentId),
+          ),
+        );
+      }
+      const senderName = agents.find((candidate) => candidate.id === senderAgentId)?.name ?? senderAgentId;
+      const receipt = yield* this.#mailbox
+        .enqueue({
+          sender: { kind: "agent", agentId: senderAgentId },
+          ...(requesterIds.length > 0 ? { requesterIds } : {}),
+          recipientAgentIds: [targetAgent.id],
+          text: formatAgentHandoffBriefing(senderName, args.briefing),
+          sourcePaths: [],
+          replyToMessageId: null,
+          expectsReply: false,
+          idempotencyKey: toolCallIdempotencyKey(params),
+        })
+        .pipe(toToolOperationFailed);
+      const deliveries = yield* Effect.forEach(
+        receipt.deliveries,
+        (delivery) =>
+          this.#hooks.steerAgentMessage(delivery.recipientAgentId, delivery.id).pipe(
+            Effect.map((steer) => {
+              this.#mailboxSync.emitQueue(delivery.recipientAgentId);
+              this.#drain.scheduleDrain(delivery.recipientAgentId);
+              return sentDelivery(delivery, steer);
+            }),
+          ),
+        { concurrency: "unbounded" },
+      );
+      const itemType = agentHandoffItemType(targetAgent.id, receipt.messageId);
+      const existingSnapshot = this.#conversation.ensureSnapshot(senderAgentId, executionThreadId);
+      if (!existingSnapshot.messages.some((message) => message.itemType === itemType)) {
+        this.#postSystemCard(senderAgentId, executionThreadId, params.turnId, {
+          itemType,
+          text: sourceText("status.agent.switchedAgent", { name: targetAgent.name }),
+          eventType: "agent.handoff",
+          detail: { targetAgentId: targetAgent.id, messageId: receipt.messageId },
+        });
+      }
+      return openBotToolResult({
+        status: "switched",
+        targetAgentId: targetAgent.id,
+        targetAgentName: targetAgent.name,
+        messageId: receipt.messageId,
+        deliveries,
+        next: "The live conversation has been handed off. End your turn in one short sentence or less, without repeating the briefing.",
+      });
+    },
+    Effect.catchDefect((cause) => Effect.fail(new ToolOperationFailed({ cause }))),
+    Effect.uninterruptible,
+  );
+
   readonly #sendMessage = Effect.fn("OpenBotToolRouter.sendMessage")(
     function* (
       this: OpenBotToolRouter,
@@ -4179,6 +4265,14 @@ const STATIC_PAGE_NOTE =
 
 const RECIPIENT_QUEUES_NOTE =
   "The recipient's While working setting is Queue, so the message waits for its next turn. The user can set it to Steer.";
+
+function formatAgentHandoffBriefing(senderName: string, briefing: string): string {
+  return [
+    `[Live conversation handoff from ${senderName}]`,
+    `Briefing: ${briefing}`,
+    "The user was just switched to you. Introduce yourself in one or two short sentences, state what you understood, and propose a brief next step. Never start actual work, edit files, or run action tools until the user confirms or tells you what to do.",
+  ].join("\n\n");
+}
 
 function sentDelivery(delivery: QueuedMessageReceipt["deliveries"][number], steer: AgentMessageSteer): SentDelivery {
   if (steer === "steered") return { ...delivery, status: "running", position: null, outcome: "steered" };
