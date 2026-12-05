@@ -3,14 +3,14 @@
     "name": "OpenBot",
     "slug": "openbot",
     "platforms": ["ios", "android"],
-    "version": "0.84.0-fork.46",
+    "version": "0.84.0-fork.47",
     "orientation": "portrait",
     "icon": "./assets/icons/app-icon.png",
     "scheme": "openbot",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "run.openbot.mobile",
-      "buildNumber": "840000046",
+      "buildNumber": "840000047",
       "appleTeamId": "8A47NKRZSJ",
       "supportsTablet": true,
       "associatedDomains": ["applinks:openbot.run"],
@@ -27,7 +27,7 @@
     },
     "android": {
       "package": "run.openbot.mobile",
-      "versionCode": 840000046,
+      "versionCode": 840000047,
       "icon": "./assets/icons/app-icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/android-adaptive-eyes.png",
