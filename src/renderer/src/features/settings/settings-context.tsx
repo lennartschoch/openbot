@@ -198,6 +198,7 @@ const Settings = createSimpleContext({
     let keepAwakeChanged = false;
     let keepAwakeOnBatteryChanged = false;
     let quitGuardChanged = false;
+    let useGpuChanged = false;
 
     createEffect(
       () => ({
@@ -376,6 +377,14 @@ const Settings = createSimpleContext({
           "quitGuard",
           settingsPort().setAppBehaviorPreference({ quitGuard: value.quitGuard }),
           (preference) => preference.quitGuard,
+        );
+      }
+      if (value.useGpu !== null && previous.useGpu !== value.useGpu) {
+        useGpuChanged = true;
+        persistField(
+          "useGpu",
+          settingsPort().setAppBehaviorPreference({ useGpu: value.useGpu }),
+          (preference) => preference.useGpu,
         );
       }
       if (!sameExternalLinkTarget(previous.externalLinkTarget, value.externalLinkTarget)) {
@@ -650,6 +659,8 @@ const Settings = createSimpleContext({
                 ? current.keepAwakeOnBattery
                 : preference.keepAwakeOnBattery,
               quitGuard: quitGuardChanged ? current.quitGuard : preference.quitGuard,
+              useGpu: useGpuChanged ? current.useGpu : preference.useGpu,
+              useGpuAtStart: preference.useGpuAtStart,
             }));
           }),
         settingsPort()

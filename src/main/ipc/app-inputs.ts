@@ -273,7 +273,14 @@ export function parseIdleRestartTarget(input: unknown): IdleRestartTarget {
   return input;
 }
 
-const APP_BEHAVIOR_SWITCHES = ["launchAtLogin", "keepRunningInBackground", "keepAwake", "keepAwakeOnBattery"] as const;
+const APP_BEHAVIOR_SWITCHES = [
+  "launchAtLogin",
+  "keepRunningInBackground",
+  "keepAwake",
+  "keepAwakeOnBattery",
+  "useGpu",
+] as const;
+
 /** A saved server URL is null or a string; the service checks that it is a valid origin. */
 export function parseServerUrlPreference(input: unknown): SetServerUrlPreferenceInput {
   if (!isDynamicRecord(input)) throw new Error("The server URL setting is required.");
