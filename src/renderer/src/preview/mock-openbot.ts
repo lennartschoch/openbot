@@ -1,4 +1,5 @@
 import { AGENT_MEMORY_CONTEXT_BUDGET_BYTES, essentialMemoryBytes } from "@openbot/contracts/agent-memory-context";
+import { agentProviderDescriptor } from "@openbot/contracts/agent-providers";
 import { feedbackSentIssue, feedbackWithdrawnItemType } from "@openbot/contracts/feedback";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type {
@@ -73,14 +74,15 @@ import {
   CHANNEL_FOLDER_LIMIT,
   type ChannelFolderChange,
   type ChannelFolderList,
-  type ClaudeCompactWindowSetting,
   type ClaudeUserMcpSetting,
   type ClaudeUserSetupSetting,
   type ClientAgentModelOption,
   type ClientAgentSummary,
+  CONTEXT_COMPACTION_SIZE_PROVIDERS,
   CONTEXT_RESET_ITEM_TYPE,
   CONVERSATION_MEMORY_CHANGES_ITEM_TYPE,
   type ComputerUseState,
+  type ContextCompactionSizes,
   type ConversationMessage,
   type ConversationReadState,
   type ConversationSnapshot,
@@ -103,6 +105,7 @@ import {
   DEFAULT_CLAUDE_COMPACT_WINDOW,
   DEFAULT_CLAUDE_USER_MCP,
   DEFAULT_CLAUDE_USER_SETUP,
+  DEFAULT_CONTEXT_COMPACTION_SIZE,
   DEFAULT_CUSTOM_PROVIDER_HARNESS,
   DEFAULT_DYNAMIC_ISLAND_PREFERENCE,
   DEFAULT_EXTERNAL_LINK_PREFERENCE,
@@ -122,6 +125,7 @@ import {
   type DirectTypingRealtimeEvent,
   type DynamicIslandPreference,
   type DynamicIslandPresentation,
+  decodeContextCompactionSizeUpdate,
   decodeMachineAlertSettings,
   defaultProviderModel,
   type ExternalLinkBrowsers,
@@ -137,7 +141,6 @@ import {
   hostSkillLearning,
   isAgentMemoryLimit,
   isAgentSummary,
-  isClaudeCompactWindowTokens,
   isMemoryReviewInterval,
   isPromptCacheTtl,
   isReleasedRoutineSchedule,
@@ -540,7 +543,12 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
   let cacheExpiryCompaction: CacheExpiryCompactionSetting = { ...DEFAULT_CACHE_EXPIRY_COMPACTION };
   let claudeUserMcp: ClaudeUserMcpSetting = { ...DEFAULT_CLAUDE_USER_MCP };
   let mediaApprovalCredits: MediaApprovalCreditsSetting = { ...DEFAULT_MEDIA_APPROVAL_CREDITS_SETTING };
-  let claudeCompactWindow: ClaudeCompactWindowSetting = { ...DEFAULT_CLAUDE_COMPACT_WINDOW };
+  let contextCompactionSizes: ContextCompactionSizes = {
+    sizes: CONTEXT_COMPACTION_SIZE_PROVIDERS.map((provider) => ({
+      provider,
+      tokens: provider === "claude" ? DEFAULT_CLAUDE_COMPACT_WINDOW.tokens : DEFAULT_CONTEXT_COMPACTION_SIZE,
+    })),
+  };
   const providerVariables = new Map<
     ProviderEnvironmentProvider,
     { name: string; value: string; sensitive: boolean }[]
@@ -723,7 +731,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
     redirectUrl: "http://127.0.0.1:28417/mcp-auth",
     app: mcpSignInApps[mcpServerId] ?? null,
   });
-  let sidebarPins: SidebarPinsSnapshot = { items: [], updatedAt: null };
+  let sidebarPins: SidebarPinsSnapshot = { items: [], folderItems: [], updatedAt: null };
   let sidebarLayout: SidebarLayoutSnapshot = clone(
     options.sidebarLayout ?? {
       revision: 0,
@@ -1288,6 +1296,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
     limitPolicy?: Routine["limitPolicy"];
     missedPolicy?: Routine["missedPolicy"];
     runIn?: Routine["runIn"];
+    checkScript?: Routine["checkScript"];
   }): Routine {
     const now = new Date().toISOString();
     const routineId = crypto.randomUUID();
@@ -1301,6 +1310,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       limitPolicy: input.limitPolicy ?? "wait",
       missedPolicy: input.missedPolicy ?? "skip",
       runIn: input.runIn ?? "chat",
+      ...(input.checkScript ? { checkScript: input.checkScript } : {}),
       trigger: {
         id: crypto.randomUUID(),
         routineId,
@@ -1684,6 +1694,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
                 email: null,
                 state: "connected",
                 message: null,
+                ...(agentProviderDescriptor(provider).accountApiKeySignIn ? { usesApiKey: true } : {}),
               },
             ],
       );
@@ -2715,13 +2726,22 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
         return mcpSignInAppState(mcpServerId);
       },
       getSidebarPins: async () => clone(sidebarPins),
-      setSidebarPins: async ({ items }) => {
-        sidebarPins = { items: clone(items), updatedAt: new Date().toISOString() };
+      setSidebarPins: async ({ items, folderItems }) => {
+        sidebarPins = {
+          items: clone(items),
+          folderItems: clone(folderItems ?? sidebarPins.folderItems ?? []),
+          updatedAt: new Date().toISOString(),
+        };
         emitAgentEvent({ type: "sidebar-pins-changed", ...clone(sidebarPins) });
         return clone(sidebarPins);
       },
-      seedSidebarPins: async ({ items }) => {
-        if (sidebarPins.updatedAt === null) sidebarPins = { items: clone(items), updatedAt: new Date().toISOString() };
+      seedSidebarPins: async ({ items, folderItems }) => {
+        if (sidebarPins.updatedAt === null)
+          sidebarPins = {
+            items: clone(items),
+            folderItems: clone(folderItems ?? []),
+            updatedAt: new Date().toISOString(),
+          };
         return clone(sidebarPins);
       },
       getSidebarLayout: async () => clone(sidebarLayout),
@@ -2999,8 +3019,10 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
       updateRoutine: async (input) => {
         const current = routines.get(input.agentId)?.find((routine) => routine.id === input.routineId);
         if (!current) throw new Error("Routine not found");
+        const { checkScript: savedCheckScript, ...kept } = current;
         const updated: Routine = {
-          ...current,
+          ...kept,
+          ...(input.checkScript === null || savedCheckScript === undefined ? {} : { checkScript: savedCheckScript }),
           ...(input.name === undefined ? {} : { name: input.name.trim() }),
           ...(input.instruction === undefined ? {} : { instruction: input.instruction.trim() }),
           ...(input.active === undefined ? {} : { active: input.active }),
@@ -3885,11 +3907,15 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
         claudeUserSetup = { enabled };
         return clone(claudeUserSetup);
       },
-      getClaudeCompactWindow: async () => clone(claudeCompactWindow),
-      setClaudeCompactWindow: async (tokens) => {
-        if (!isClaudeCompactWindowTokens(tokens)) throw new Error("Invalid Claude compaction size.");
-        claudeCompactWindow = { tokens };
-        return clone(claudeCompactWindow);
+      getContextCompactionSizes: async () => clone(contextCompactionSizes),
+      setContextCompactionSize: async (value) => {
+        const update = decodeContextCompactionSizeUpdate(value);
+        contextCompactionSizes = {
+          sizes: contextCompactionSizes.sizes.map((size) =>
+            size.provider === update.provider ? { provider: size.provider, tokens: update.tokens } : size,
+          ),
+        };
+        return clone(contextCompactionSizes);
       },
       getProviderEnvironment: async (provider): Promise<ProviderEnvironment> => ({
         provider,

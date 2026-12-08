@@ -74,6 +74,7 @@ import {
 } from "@openbot/contracts/team-protocol/claude-user-setup-v1";
 import { CONNECTORS_CAPABILITY } from "@openbot/contracts/team-protocol/connectors-v1";
 import { CONTEXT_COMPACT_CAPABILITY } from "@openbot/contracts/team-protocol/context-compact-v1";
+import { CONTEXT_COMPACTION_SIZES_CAPABILITY } from "@openbot/contracts/team-protocol/context-compaction-sizes-v1";
 import { CONTEXT_RESET_CAPABILITY } from "@openbot/contracts/team-protocol/context-reset-v1";
 import { CONVERSATION_FILE_SEARCH_CAPABILITY } from "@openbot/contracts/team-protocol/conversation-file-search-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@openbot/contracts/team-protocol/conversation-unread-from-v1";
@@ -114,6 +115,7 @@ import { ROUTINE_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/ro
 import { ROUTINE_RUN_PLACE_CAPABILITY } from "@openbot/contracts/team-protocol/routine-run-place-v1";
 import { ROUTINES_ONCE_CAPABILITY } from "@openbot/contracts/team-protocol/routines-once-v1";
 import { SIDE_QUESTION_CAPABILITY } from "@openbot/contracts/team-protocol/side-question-v1";
+import { SIDEBAR_FOLDER_PINS_CAPABILITY } from "@openbot/contracts/team-protocol/sidebar-pins-v1";
 import { SIGN_IN_RELAY_CAPABILITY } from "@openbot/contracts/team-protocol/sign-in-relay-v1";
 import { SKILL_LEARNING_CAPABILITY } from "@openbot/contracts/team-protocol/skill-learning-v1";
 import { STORAGE_CHANNEL_CAPABILITY } from "@openbot/contracts/team-protocol/storage-channel-v1";
@@ -127,6 +129,7 @@ import { VOICE_TRANSCRIPTION_CAPABILITY } from "@openbot/contracts/team-protocol
 import { WEBHOOK_AGENT_SECRET_CAPABILITY } from "@openbot/contracts/team-protocol/webhook-agent-secret-v1";
 import { WEBHOOK_SENDER_SECRET_CAPABILITY } from "@openbot/contracts/team-protocol/webhook-sender-secret-v1";
 import { WEBHOOK_TESTS_CAPABILITY } from "@openbot/contracts/team-protocol/webhook-tests-v1";
+import { WHATSAPP_AGENT_CONNECTOR_CAPABILITY } from "@openbot/contracts/team-protocol/whatsapp-agent-connector-v1";
 import { WHATSAPP_CONNECTOR_CAPABILITY } from "@openbot/contracts/team-protocol/whatsapp-connector-v1";
 import { WORKFLOWS_CAPABILITY } from "@openbot/contracts/team-protocol/workflows-v1";
 import { runTeamEffect } from "@openbot/team-client";
@@ -145,7 +148,7 @@ import {
   getHostAuditLog,
   getHostBrowsingMemory,
   getHostCacheExpiryCompaction,
-  getHostClaudeCompactWindow,
+  getHostContextCompactionSizes,
   getHostMediaApprovalCredits,
   getHostMemoryReview,
   getHostModelVisibility,
@@ -166,7 +169,7 @@ import {
   setHostAgentMemoryLimit,
   setHostBrowsingMemory,
   setHostCacheExpiryCompaction,
-  setHostClaudeCompactWindow,
+  setHostContextCompactionSize,
   setHostMediaApprovalCredits,
   setHostMemoryReview,
   setHostModelVisibility,
@@ -297,7 +300,7 @@ import {
 import {
   agentTakeoverTabIds,
   createSideThreadWaitLoading,
-  waitingSideThread,
+  sideThreadToOpen,
   withSideThreadAttention,
 } from "../agents/agent-thread-attention";
 import { withHostAccountUsage, withHostProfileAccount } from "../agents/host-provider-accounts";
@@ -314,7 +317,7 @@ import { createChannelsController } from "../channels/channels-controller";
 import { globalSearchChannels } from "../channels/global-search-channels";
 import { createConnectorRegistry, createConnectorSet } from "../connectors/connector-registry";
 import { hostMessagingApi } from "../connectors/host-messaging-port";
-import { hostWhatsAppPort } from "../connectors/whatsapp-connector";
+import { hostWhatsAppAgentPort, hostWhatsAppPort } from "../connectors/whatsapp-connector";
 import { Conversation, createConversationController } from "../conversation/Conversation";
 import { clearStoredQueueEdit } from "../conversation/composer-draft";
 import { ConversationControllerProvider } from "../conversation/conversation-controller-context";
@@ -388,8 +391,8 @@ import {
   showServerUpdate,
 } from "../servers/server-update-flow";
 import { licenseContactUs, trackLicenseEvent } from "../settings/license-analytics";
-import type { HostClaudeCompactWindowCalls } from "../settings/provider-claude-compact-window";
 import type { HostClaudeUserSetupCalls } from "../settings/provider-claude-user-setup";
+import type { HostContextCompactionSizesCalls } from "../settings/provider-context-compaction-sizes";
 import type { HostProviderEnvironmentCalls } from "../settings/provider-environment";
 import type { HostModelVisibilityCalls } from "../settings/provider-model-visibility";
 import type { HostPromptCacheTtlCalls } from "../settings/provider-prompt-cache";
@@ -463,7 +466,7 @@ import { webTasksSource } from "./web-tasks";
 import { createWebUsageLimits } from "./web-usage-limits";
 import { createWebUsagePort } from "./web-usage-port";
 import { webVaultCalls } from "./web-vault";
-import { webHostWhatsApp } from "./web-whatsapp-connector";
+import { webHostWhatsApp, webHostWhatsAppAgent } from "./web-whatsapp-connector";
 import { webWorkflowHost } from "./web-workflows";
 
 const CONNECTING_STATUS: AgentStatus = {
@@ -884,6 +887,15 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const compact = () => !phone() && layout.leftPanelCompact();
   const closeSidebar = () => layout.setSidebarClosed(true);
   const collapseSidebar = () => (phone() ? undefined : closeSidebar);
+  const topRowControls = () => {
+    const sidebarShown = !planScreenShown() && !paywall.server();
+    const id = server()?.id;
+    return {
+      history: false,
+      toggle: sidebarShown && (compact() || collapseSidebar() !== undefined),
+      update: sidebarShown && id !== undefined && serverUpdateBadge(id) !== null,
+    };
+  };
   const [marketplaceOpen, setMarketplaceOpen] = createSignal(false);
   const [creditsOpen, setCreditsOpen] = createSignal<{ serverId: string | null } | null>(null);
   const [hostPage, setHostPage] = createSignal<{ view: HostPageView; trigger: HTMLElement | null } | null>(null);
@@ -1013,6 +1025,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     sidebarAgentOrder(workspace.profiles(), {
       layout: workspace.state.sidebarLayout,
       pinnedItems: workspace.preferences.pinnedSidebarItems(),
+      folderPinnedItems: workspace.preferences.folderPinnedSidebarItems(),
       hiddenAgentIds: hiddenAgentIds(),
     }),
   );
@@ -1512,6 +1525,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const crmHost = webCrmHost({
     request: () => hostRequest(),
     onHostEvent: workspace.onHostEvent,
+    onHostResync: workspace.onHostResync,
     syncedCustomers: async () => (await workspace.runtime.syncedCrmCustomers?.()) ?? null,
   });
   const crmServerId = createMemo(() => (crmAllowed() ? server()?.id : undefined));
@@ -1549,6 +1563,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     importFiles: (data) => runtime.agent.importAttachmentData(data, server()?.id ?? ""),
     discardFile: (id) => runtime.agent.discardDraftAttachment(id, server()?.id ?? ""),
     onHostEvent: workspace.onHostEvent,
+    onHostResync: workspace.onHostResync,
   });
   const emailServerId = createMemo(() => (emailAllowed() ? server()?.id : undefined));
   const emailSwitch = createEmailEnabled(
@@ -1618,6 +1633,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     () => remoteAdminServer(server(), WHATSAPP_CONNECTOR_CAPABILITY)?.id,
     () => webWhatsApp,
   );
+  const webWhatsAppAgent = webHostWhatsAppAgent(hostRequest);
+  const whatsappAgentPort = hostWhatsAppAgentPort(
+    () => remoteAdminServer(server(), WHATSAPP_AGENT_CONNECTOR_CAPABILITY)?.id,
+    () => webWhatsAppAgent,
+  );
   const connectors = createConnectorRegistry(server, {
     computer: {},
     server: createConnectorSet(
@@ -1631,6 +1651,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
           () => webMessaging.api,
         ),
         whatsapp: () => whatsappPort,
+        whatsappAgent: whatsappAgentPort,
       },
       { agents: workspace.profiles, hostName: () => server()?.name },
     ),
@@ -2066,12 +2087,19 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     setClaudeUserSetup: (enabled, serverId) =>
       hostRequest(serverId)("POST", CLAUDE_USER_SETUP_ROUTES.update, decodeClaudeUserSetupResponse, { enabled }),
   };
-  const hostClaudeCompactWindowCalls: HostClaudeCompactWindowCalls = {
-    getClaudeCompactWindow: async (serverId) =>
-      runTeamEffect(getHostClaudeCompactWindow(hostRequest(serverId)).pipe(Effect.mapError((error) => error.cause))),
-    setClaudeCompactWindow: async (tokens, serverId) =>
+  const perProviderCompactionSizes = () => workspace.state.capabilities.includes(CONTEXT_COMPACTION_SIZES_CAPABILITY);
+  const hostContextCompactionSizesCalls: HostContextCompactionSizesCalls = {
+    getContextCompactionSizes: async (serverId) =>
       runTeamEffect(
-        setHostClaudeCompactWindow(hostRequest(serverId), tokens).pipe(Effect.mapError((error) => error.cause)),
+        getHostContextCompactionSizes(hostRequest(serverId), perProviderCompactionSizes()).pipe(
+          Effect.mapError((error) => error.cause),
+        ),
+      ),
+    setContextCompactionSize: async (update, serverId) =>
+      runTeamEffect(
+        setHostContextCompactionSize(hostRequest(serverId), update, perProviderCompactionSizes()).pipe(
+          Effect.mapError((error) => error.cause),
+        ),
       ),
   };
   const hostProviderEnvironmentCalls: HostProviderEnvironmentCalls = {
@@ -3453,6 +3481,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                 })
               }
               windowPage={page()}
+              topRowControls={topRowControls()}
               page={
                 <Show
                   when={
@@ -3663,6 +3692,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                                 port={dashboardCalls}
                                 agentName={dashboardAgentName}
                                 onAskUpdate={(card) => askDashboardUpdate(serverId, card)}
+                                onOpenLink={(url) => void openWebLink(url)}
                               />
                             </Loading>
                           )}
@@ -3821,6 +3851,17 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                       peopleOrder={[]}
                       onPin={workspace.preferences.pinSidebarItem}
                       onUnpin={workspace.preferences.unpinSidebarItem}
+                      folderPinnedItems={workspace.preferences.folderPinnedSidebarItems()}
+                      onFolderPin={
+                        workspace.state.capabilities.includes(SIDEBAR_FOLDER_PINS_CAPABILITY)
+                          ? workspace.preferences.pinSidebarItemInFolder
+                          : undefined
+                      }
+                      onFolderUnpin={
+                        workspace.state.capabilities.includes(SIDEBAR_FOLDER_PINS_CAPABILITY)
+                          ? workspace.preferences.unpinSidebarItemFromFolder
+                          : undefined
+                      }
                       onReorderPinned={workspace.preferences.reorderPinnedSidebarItems}
                       onReorderPeople={() => {}}
                       onSelectAgent={(id) => {
@@ -3828,10 +3869,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         const tabId =
                           id === sidebarActiveAgentId() && !pageCovered()
                             ? MAIN_THREAD_ID
-                            : waitingSideThread(
+                            : sideThreadToOpen(
                                 threads?.tasks,
                                 workspace.state.agents.find((agent) => agent.id === id),
                                 threadWaits(),
+                                sidebarAgentStates()[id],
                               )?.id;
                         if (tabId) threads?.tabs.open(id, tabId);
                         setMobilePane("conversation");
@@ -4103,7 +4145,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         browsingMemory={{ calls: hostBrowsingMemoryCalls }}
                         hostPromptCacheTtl={{ calls: hostPromptCacheTtlCalls }}
                         claudeUserSetup={{ calls: hostClaudeUserSetupCalls }}
-                        claudeCompactWindow={{ calls: hostClaudeCompactWindowCalls }}
+                        compactionSizes={{ calls: hostContextCompactionSizesCalls }}
                         providerEnvironment={{ calls: hostProviderEnvironmentCalls }}
                         hostModelVisibility={{ calls: hostModelVisibilityCalls }}
                         hostDefaultProvider={{ calls: providerAdmin.hostDefaultProviderCalls }}
