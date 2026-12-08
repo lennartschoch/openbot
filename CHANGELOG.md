@@ -6,6 +6,12 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.86.1-fork.52] - 2026-12-08
+
+### Changed
+
+- Fork builds now ship the upstream OpenBot 0.86.1 release.
+
 ## [0.86.1] - 2026-12-08
 
 ### Added
