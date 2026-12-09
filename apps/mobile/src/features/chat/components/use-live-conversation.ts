@@ -327,6 +327,7 @@ function createController({
   const handledHandoffs = new Set<string>();
   let sessionListened = false;
   let cueStarted = false;
+  let cueDue = false;
   let previousRecognizerPhase: VoiceDictation["phase"] = "idle";
   let listeningSince: number | null = null;
   let shortListens = 0;
@@ -388,6 +389,7 @@ function createController({
 
   function acceptInterruption(text: string): void {
     clearInterruption();
+    cueDue = false;
     supportLog.add("info", "app", "Voice conversation: the user interrupted the reply");
     generation += 1;
     clearTimers();
@@ -451,6 +453,7 @@ function createController({
   function listen(): void {
     const recognizing = interruption !== null && dictation()?.phase !== "idle";
     if (watching && dictation()?.capture && !muted && open) watching = false;
+    if (phase === "thinking" || phase === "speaking") cueDue = true;
     drop();
     heard = "";
     heardAt = null;
@@ -504,6 +507,7 @@ function createController({
   function deliverPrepared(text: string): void {
     const message = input().send(text);
     if (!message) {
+      cueDue = true;
       listen();
       update({ caption: text, error: currentText().t("mobile.chat.liveVoice.notSent") });
       return;
@@ -684,9 +688,12 @@ function createController({
     if (next === "listening") {
       sessionListened = true;
       listeningSince ??= performance.now();
-      if (!cueStarted && open && !exiting && !muted && phase === "listening" && voiceCuesOn()) {
-        cueStarted = true;
-        void playVoiceCue("start", "echo-cancelled");
+      if (cueDue && open && !exiting && !muted && phase === "listening") {
+        cueDue = false;
+        if (voiceCuesOn()) {
+          cueStarted = true;
+          void playVoiceCue("start", "echo-cancelled");
+        }
       }
     }
     if (next === "idle" && phase === "speaking") watchForInterruption();
@@ -806,6 +813,7 @@ function createController({
       exiting = false;
       muted = false;
       cueStarted = false;
+      cueDue = true;
       startedAt = performance.now();
       turns = 0;
       setState(() => ({ ...CLOSED, open: true }));
@@ -872,6 +880,7 @@ function createController({
       if (!open || exiting || (phase !== "thinking" && phase !== "speaking")) return;
       void haptics.impact("light");
       listen();
+      cueDue = false;
     },
     end(): void {
       if (!open || exiting) return;
