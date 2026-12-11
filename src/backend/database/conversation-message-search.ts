@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { GOOGLE_APPS_STOP_ITEM_TYPE_PREFIX } from "@openbot/contracts/google-apps-stop-events";
 import type { ConversationSearchPage } from "@openbot/contracts/ipc";
 import {
   AGENT_HANDOFF_ITEM_TYPE_PREFIX,
@@ -108,6 +109,7 @@ export function runMessageSearch(
                AND COALESCE(message.item_type, '') NOT LIKE '${MARKETPLACE_SUGGESTION_ITEM_TYPE_PREFIX}%'
                AND COALESCE(message.item_type, '') NOT LIKE '${SETTING_LINK_ITEM_TYPE_PREFIX}%'
                AND COALESCE(message.item_type, '') NOT LIKE '${AGENT_HANDOFF_ITEM_TYPE_PREFIX}%'
+               AND COALESCE(message.item_type, '') NOT LIKE '${GOOGLE_APPS_STOP_ITEM_TYPE_PREFIX}%'
                AND json_extract(message.message_json, '$.routine') IS NULL
                ${plan.includeSideThreads ? ARCHIVED_SIDE_THREAD_EXCLUSION : SIDE_THREAD_EXCLUSION}
                ${filter}

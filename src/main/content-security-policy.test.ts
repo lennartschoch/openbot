@@ -7,7 +7,7 @@ describe("buildContentSecurityPolicy", () => {
 
     // Fork: the renderer sends no analytics, so its policy does not name one.
     expect(policy).toContain(
-      "connect-src 'self' openbot-attachment: openbot-remote-attachment: ws://127.0.0.1:* wss://*.openbot.run",
+      "connect-src 'self' openbot-attachment: openbot-remote-attachment: wss://generativelanguage.googleapis.com ws://127.0.0.1:* wss://*.openbot.run",
     );
     expect(policy).not.toContain("analytics.openbot.run");
     expect(policy.split("; ").find((directive) => directive.startsWith("connect-src "))).not.toContain("localhost");
@@ -19,6 +19,16 @@ describe("buildContentSecurityPolicy", () => {
       "frame-src 'self' openbot-attachment: openbot-remote-attachment: openbot-visual: openbot-remote-visual: https://*.openbot.run http://127.0.0.1:* http://localhost:*",
     );
     expect(directives.find((directive) => directive.startsWith("script-src "))).toBe("script-src 'self'");
+  });
+
+  it("lets the renderer reach only the Gemini Live WebSocket origin of Google", () => {
+    const connect = buildContentSecurityPolicy(true)
+      .split("; ")
+      .find((directive) => directive.startsWith("connect-src "));
+
+    expect(connect?.split(" ")).toContain("wss://generativelanguage.googleapis.com");
+    expect(connect).not.toContain("https://generativelanguage.googleapis.com");
+    expect(connect).not.toContain("*.googleapis.com");
   });
 
   it("lets the renderer play an attachment recording, but only from the attachment schemes", () => {

@@ -1,5 +1,7 @@
 import { isMobileConnectDevelopmentHost } from "@openbot/contracts/mobile-connect";
 
+const GEMINI_LIVE_ORIGIN = "wss://generativelanguage.googleapis.com";
+
 export function buildContentSecurityPolicy(
   packaged: boolean,
   developmentSignalUrl?: string,
@@ -19,7 +21,7 @@ export function buildContentSecurityPolicy(
     "font-src 'self' data:",
     "media-src 'self' blob: openbot-attachment: openbot-remote-attachment:",
     // Fork: no analytics endpoint. The renderer cannot reach one even if a merge re-enables it.
-    `connect-src 'self' openbot-attachment: openbot-remote-attachment: ws://127.0.0.1:* wss://*.openbot.run${selfHostedSignalSource}${developmentSources}`,
+    `connect-src 'self' openbot-attachment: openbot-remote-attachment: ${GEMINI_LIVE_ORIGIN} ws://127.0.0.1:* wss://*.openbot.run${selfHostedSignalSource}${developmentSources}`,
     "object-src 'none'",
     "frame-src 'self' openbot-attachment: openbot-remote-attachment: openbot-visual: openbot-remote-visual: https://*.openbot.run http://127.0.0.1:* http://localhost:*",
     "base-uri 'none'",

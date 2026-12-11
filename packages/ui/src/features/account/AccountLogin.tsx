@@ -192,6 +192,10 @@ export function AccountLogin(props: AccountLoginProps) {
     pendingAction() === "send" || pendingAction() === "check" || props.state.status === "signing_in";
   const codeBusy = () => pendingAction() === "verify";
   const resendBusy = () => pendingAction() === "resend";
+  const emailSuggestion = () => {
+    const issue = displayedIssue();
+    return issue?.code === "invalid_email" ? issue.suggestion : undefined;
+  };
   const formIssue = createMemo(() => {
     const issue = displayedIssue();
     return issue && !FIELD_ISSUES.has(issue.code) ? issue : undefined;
@@ -332,6 +336,11 @@ export function AccountLogin(props: AccountLoginProps) {
     setIssueVisible(false);
     setLocalError(null);
     hideEmailError();
+  }
+
+  function applyEmailSuggestion(value: string): void {
+    handleEmailInput(value);
+    emailInput?.focus();
   }
 
   function handleCodeInput(value: string): void {
@@ -694,6 +703,20 @@ export function AccountLogin(props: AccountLoginProps) {
                       {presentedEmailError()}
                     </p>
                   </div>
+                  <Show when={emailSuggestion()}>
+                    {(suggestion) => (
+                      <Button
+                        type="button"
+                        class="account-login-suggestion"
+                        variant="ghost"
+                        size="sm"
+                        disabled={pendingAction() !== null}
+                        onClick={() => applyEmailSuggestion(suggestion())}
+                      >
+                        {t("account.login.emailSuggestion", { email: suggestion() })}
+                      </Button>
+                    )}
+                  </Show>
                   <Show when={formIssue()}>
                     {(issue) => (
                       <p class="account-login-error" role="alert">
