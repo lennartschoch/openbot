@@ -6,6 +6,12 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.89.0-fork.58] - 2026-12-14
+
+### Changed
+
+- Fork-only release: the fixes of `main` without a new upstream merge.
+
 ## [0.89.0-fork.57] - 2026-12-14
 
 ### Added
