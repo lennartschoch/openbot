@@ -57,6 +57,7 @@
       "./plugins/with-android-feature-flags",
       "./plugins/with-android-customview",
       "./plugins/with-android-optional-features",
+      "./plugins/with-android-user-ca",
       "./plugins/with-android-window-display-metrics",
       "./plugins/with-android-large-screen-rotation",
       "./plugins/with-wear-app",
