@@ -7,6 +7,16 @@ the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.89.0-fork.57] - 2026-12-14
+
+### Added
+
+- Add swipe-to-archive with **Undo** for idle open threads on the Home agent overview and on the Threads screen.
+
+### Fixed
+
+- Update Home agent rows when thread replies load, archive, or restore.
+
 ## [0.89.0-fork.56] - 2026-12-14
 
 ### Changed

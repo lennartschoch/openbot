@@ -6,6 +6,16 @@ All notable changes to OpenBot will be documented here. The project follows
 
 ## [Unreleased]
 
+## [0.89.0-fork.57] - 2026-12-14
+
+### Added
+
+- Add an **Archive all** action with **Undo** to the conversation thread menu on desktop and web. It archives all idle open threads on local and joined servers and keeps running and queued threads open.
+
+### Fixed
+
+- Show requests that an agent posts to a channel as agent messages with the agent's name and picture.
+
 ## [0.89.0-fork.56] - 2026-12-14
 
 ### Changed
