@@ -359,6 +359,8 @@ export const messages = {
   "mobile.server.threads.actions": "Azioni del thread",
   "mobile.server.threads.stop": "Interrompi thread",
   "mobile.server.threads.close": "Archivia",
+  "mobile.server.threads.archiveNamed": "Archivia {title}",
+  "mobile.server.threads.closeArchiveAction": "Chiudi l’azione di archiviazione per {title}",
   "mobile.server.threads.reopen": "Ripristina",
   "mobile.server.threads.closedNote": "Questo thread è archiviato. Ripristinalo per inviare un messaggio.",
   "mobile.server.threads.queued": "Messaggi in attesa in questo thread",

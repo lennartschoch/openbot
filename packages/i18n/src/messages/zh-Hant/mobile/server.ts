@@ -345,6 +345,8 @@ export const messages = {
   "mobile.server.threads.actions": "討論串操作",
   "mobile.server.threads.stop": "停止討論串",
   "mobile.server.threads.close": "歸檔",
+  "mobile.server.threads.archiveNamed": "歸檔 {title}",
+  "mobile.server.threads.closeArchiveAction": "關閉 {title} 的歸檔操作",
   "mobile.server.threads.reopen": "恢復",
   "mobile.server.threads.closedNote": "此討論串已歸檔。恢復後才能傳送訊息。",
   "mobile.server.threads.queued": "在此討論串中等待的訊息",

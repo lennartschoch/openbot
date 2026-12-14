@@ -348,6 +348,8 @@ export const messages = {
   "mobile.server.threads.actions": "Acciones del hilo",
   "mobile.server.threads.stop": "Detener hilo",
   "mobile.server.threads.close": "Archivar",
+  "mobile.server.threads.archiveNamed": "Archivar {title}",
+  "mobile.server.threads.closeArchiveAction": "Cerrar la acción de archivar de {title}",
   "mobile.server.threads.reopen": "Restaurar",
   "mobile.server.threads.closedNote": "Este hilo está archivado. Restáuralo para enviar un mensaje.",
   "mobile.server.threads.queued": "Mensajes en espera en este hilo",

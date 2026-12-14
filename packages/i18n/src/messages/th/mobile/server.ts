@@ -332,6 +332,8 @@ export const messages = {
   "mobile.server.threads.actions": "การทำงานของเธรด",
   "mobile.server.threads.stop": "หยุดเธรด",
   "mobile.server.threads.close": "เก็บถาวร",
+  "mobile.server.threads.archiveNamed": "เก็บถาวร {title}",
+  "mobile.server.threads.closeArchiveAction": "ปิดการเก็บถาวรสำหรับ {title}",
   "mobile.server.threads.reopen": "กู้คืน",
   "mobile.server.threads.closedNote": "เธรดนี้ถูกเก็บถาวรแล้ว กู้คืนเพื่อส่งข้อความ",
   "mobile.server.threads.queued": "ข้อความที่รออยู่ในเธรดนี้",

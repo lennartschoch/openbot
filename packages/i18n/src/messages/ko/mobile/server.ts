@@ -341,6 +341,8 @@ export const messages = {
   "mobile.server.threads.actions": "스레드 작업",
   "mobile.server.threads.stop": "스레드 중지",
   "mobile.server.threads.close": "보관",
+  "mobile.server.threads.archiveNamed": "{title} 보관",
+  "mobile.server.threads.closeArchiveAction": "{title} 보관 작업 닫기",
   "mobile.server.threads.reopen": "복원",
   "mobile.server.threads.closedNote": "이 스레드는 보관되었어요. 메시지를 보내려면 복원하세요.",
   "mobile.server.threads.queued": "이 스레드에서 대기 중인 메시지",

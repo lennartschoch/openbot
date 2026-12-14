@@ -351,6 +351,8 @@ export const messages = {
   "mobile.server.threads.actions": "Dizi işlemleri",
   "mobile.server.threads.stop": "Diziyi durdur",
   "mobile.server.threads.close": "Arşivle",
+  "mobile.server.threads.archiveNamed": "{title} arşivle",
+  "mobile.server.threads.closeArchiveAction": "{title} için arşivleme işlemini kapat",
   "mobile.server.threads.reopen": "Geri yükle",
   "mobile.server.threads.closedNote": "Bu dizi arşivlendi. Mesaj göndermek için geri yükleyin.",
   "mobile.server.threads.queued": "Bu dizide bekleyen mesajlar",

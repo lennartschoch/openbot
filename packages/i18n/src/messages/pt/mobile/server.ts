@@ -348,6 +348,8 @@ export const messages = {
   "mobile.server.threads.actions": "Ações do tópico",
   "mobile.server.threads.stop": "Parar tópico",
   "mobile.server.threads.close": "Arquivar",
+  "mobile.server.threads.archiveNamed": "Arquivar {title}",
+  "mobile.server.threads.closeArchiveAction": "Fechar a ação de arquivar de {title}",
   "mobile.server.threads.reopen": "Restaurar",
   "mobile.server.threads.closedNote": "Este tópico está arquivado. Restaure-o para enviar uma mensagem.",
   "mobile.server.threads.queued": "Mensagens em espera neste tópico",

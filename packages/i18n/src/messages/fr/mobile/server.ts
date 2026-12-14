@@ -352,6 +352,8 @@ export const messages = {
   "mobile.server.threads.actions": "Actions du fil",
   "mobile.server.threads.stop": "Arrêter le fil",
   "mobile.server.threads.close": "Archiver",
+  "mobile.server.threads.archiveNamed": "Archiver {title}",
+  "mobile.server.threads.closeArchiveAction": "Fermer l’action d’archivage pour {title}",
   "mobile.server.threads.reopen": "Restaurer",
   "mobile.server.threads.closedNote": "Ce fil est archivé. Restaurez-le pour envoyer un message.",
   "mobile.server.threads.queued": "Messages en attente dans ce fil",

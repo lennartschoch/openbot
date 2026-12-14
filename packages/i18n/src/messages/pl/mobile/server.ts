@@ -390,6 +390,8 @@ export const messages = {
   "mobile.server.threads.actions": "Działania wątku",
   "mobile.server.threads.stop": "Zatrzymaj wątek",
   "mobile.server.threads.close": "Archiwizuj",
+  "mobile.server.threads.archiveNamed": "Archiwizuj: {title}",
+  "mobile.server.threads.closeArchiveAction": "Zamknij akcję archiwizacji: {title}",
   "mobile.server.threads.reopen": "Przywróć",
   "mobile.server.threads.closedNote": "Ten wątek jest zarchiwizowany. Przywróć go, aby wysłać wiadomość.",
   "mobile.server.threads.queued": "Wiadomości czekające w tym wątku",

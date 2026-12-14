@@ -13,12 +13,17 @@ import Plus from "lucide-react-native/icons/plus";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCSSVariable } from "uniwind";
 import { DRAFT_THREAD_ID } from "@/features/chat/components/chat-thread-menu";
 import { useServerThreadReads } from "@/features/chat/components/use-agent-thread-reads";
 import { ServerUnavailableView } from "@/features/servers/components/server-unavailable-view";
 import { TaskListRow } from "@/features/servers/components/task-list-row";
+import { ThreadArchiveSwipeRow } from "@/features/servers/components/thread-archive-swipe-row";
+import { ThreadArchiveUndoBar } from "@/features/servers/components/thread-archive-undo-bar";
 import { useServerTasks } from "@/features/servers/model/use-server-tasks";
 import { useThreadActions } from "@/features/servers/model/use-thread-actions";
+import { useThreadArchiveUndo } from "@/features/servers/model/use-thread-archive-undo";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { AndroidHeaderButton } from "@/shared/components/android-header-button";
 import { LargeTitleScrollView } from "@/shared/components/large-title";
@@ -73,7 +78,10 @@ export function ServerTasksScreen() {
   const hasServer = serverName !== undefined;
   const { agents, tasks, online, supported, ready, retry } = useServerTasks(serverId, { agentId });
   const [showAllClosed, setShowAllClosed] = useState(false);
+  const insets = useSafeAreaInsets();
+  const sheetBackground = String(useCSSVariable("--openbot-bg-sheet"));
   const threadActions = useThreadActions(serverId);
+  const threadArchive = useThreadArchiveUndo(serverId);
   const threadReads = useServerThreadReads(serverId, tasks).reads;
   const agentById = useMemo(() => new Map(agents.map((item) => [item.id, item])), [agents]);
   const agent = agentId ? agentById.get(agentId) : undefined;
@@ -97,9 +105,22 @@ export function ServerTasksScreen() {
   };
   const open = (task: AgentTask) =>
     show({ pathname: "/task/[taskId]", params: { serverId, agentId: task.agentId, taskId: task.id } });
-  const latest = useRef({ open, run: threadActions.run });
+  const { archive: archiveThread } = threadArchive;
+  const archiveTask = useCallback(
+    (task: AgentTask) => archiveThread({ agentId: task.agentId, taskId: task.id }),
+    [archiveThread],
+  );
+  const runThreadAction = (task: AgentTask, id: string) => {
+    if (id === "close") {
+      void haptics.impact("light");
+      archiveTask(task);
+      return;
+    }
+    threadActions.run(task, id);
+  };
+  const latest = useRef({ open, run: runThreadAction });
   useLayoutEffect(() => {
-    latest.current = { open, run: threadActions.run };
+    latest.current = { open, run: runThreadAction };
   });
   const openTask = useCallback((task: AgentTask) => latest.current.open(task), []);
   const runAction = useCallback((task: AgentTask, id: string) => latest.current.run(task, id), []);
@@ -138,6 +159,30 @@ export function ServerTasksScreen() {
     return listItems(sections, showAllClosed);
   }, [note, shownTasks, showAllClosed, unreadKey]);
 
+  const renderTaskRow = (task: AgentTask, dimmed: boolean) => {
+    const row = (
+      <TaskListRow
+        task={task}
+        agent={agent ? undefined : agentById.get(task.agentId)}
+        dimmed={dimmed}
+        onPress={openTask}
+        menu={{ actions: threadActions.menu(task), onAction: runAction }}
+        slotWidth={listWidth}
+      />
+    );
+    if (task.state !== "idle") return row;
+    return (
+      <ThreadArchiveSwipeRow
+        title={task.title}
+        enabled={online && !threadActions.acting(task) && !threadArchive.pendingIds.has(task.id)}
+        backgroundColor={sheetBackground}
+        onArchive={() => archiveTask(task)}
+      >
+        {row}
+      </ThreadArchiveSwipeRow>
+    );
+  };
+
   const renderItem = ({ item }: { item: ThreadListItem }) =>
     item.kind === "header" ? (
       <View className="flex-row items-center gap-1.5 px-5 pt-3.5 pb-1.5">
@@ -149,14 +194,7 @@ export function ServerTasksScreen() {
         </Typography.Paragraph>
       </View>
     ) : item.kind === "task" ? (
-      <TaskListRow
-        task={item.task}
-        agent={agent ? undefined : agentById.get(item.task.agentId)}
-        dimmed={item.dimmed}
-        onPress={openTask}
-        menu={{ actions: threadActions.menu(item.task), onAction: runAction }}
-        slotWidth={listWidth}
-      />
+      renderTaskRow(item.task, item.dimmed)
     ) : (
       <Pressable
         accessibilityRole="button"
@@ -194,43 +232,50 @@ export function ServerTasksScreen() {
           />
         </Stack.Toolbar>
       )}
-      <LargeTitleScrollView
-        title={title}
-        caption={serverName}
-        renderScroll={(scrollProps, largeTitle) => (
-          <Animated.FlatList
-            {...scrollProps}
-            removeClippedSubviews={false}
-            onLayout={(event) => setListWidth(event.nativeEvent.layout.width)}
-            data={items}
-            keyExtractor={itemKey}
-            renderItem={renderItem}
-            initialNumToRender={INITIAL_ROWS}
-            ListHeaderComponent={
-              <>
-                {largeTitle}
-                <View className="pt-1">
-                  {unavailable ? (
-                    <ServerUnavailableView serverId={serverId} cause={unavailable} message={note ?? undefined} />
-                  ) : note ? (
-                    <EmptyNote text={note} />
-                  ) : null}
-                  {retry ? (
-                    <View className="px-5 py-2">
-                      <RetryLine message={t("mobile.server.threads.loadFailed")} onRetry={retry} />
-                    </View>
-                  ) : null}
-                  {!note && items.length === 0 && !retry ? (
-                    <EmptyNote
-                      text={t(canStart ? "mobile.server.threads.emptyStart" : "mobile.server.threads.emptyList")}
-                    />
-                  ) : null}
-                </View>
-              </>
-            }
-          />
-        )}
-      />
+      <View className="flex-1">
+        <LargeTitleScrollView
+          title={title}
+          caption={serverName}
+          renderScroll={(scrollProps, largeTitle) => (
+            <Animated.FlatList
+              {...scrollProps}
+              removeClippedSubviews={false}
+              onLayout={(event) => setListWidth(event.nativeEvent.layout.width)}
+              data={items}
+              keyExtractor={itemKey}
+              renderItem={renderItem}
+              initialNumToRender={INITIAL_ROWS}
+              ListHeaderComponent={
+                <>
+                  {largeTitle}
+                  <View className="pt-1">
+                    {unavailable ? (
+                      <ServerUnavailableView serverId={serverId} cause={unavailable} message={note ?? undefined} />
+                    ) : note ? (
+                      <EmptyNote text={note} />
+                    ) : null}
+                    {retry ? (
+                      <View className="px-5 py-2">
+                        <RetryLine message={t("mobile.server.threads.loadFailed")} onRetry={retry} />
+                      </View>
+                    ) : null}
+                    {!note && items.length === 0 && !retry ? (
+                      <EmptyNote
+                        text={t(canStart ? "mobile.server.threads.emptyStart" : "mobile.server.threads.emptyList")}
+                      />
+                    ) : null}
+                  </View>
+                </>
+              }
+            />
+          )}
+        />
+        <ThreadArchiveUndoBar
+          visible={threadArchive.archived !== null}
+          bottomOffset={Math.max(insets.bottom, 16) + 12}
+          onUndo={threadArchive.restore}
+        />
+      </View>
     </>
   );
 }

@@ -332,6 +332,8 @@ export const messages = {
   "mobile.server.threads.actions": "话题操作",
   "mobile.server.threads.stop": "停止话题",
   "mobile.server.threads.close": "归档",
+  "mobile.server.threads.archiveNamed": "归档 {title}",
+  "mobile.server.threads.closeArchiveAction": "关闭 {title} 的归档操作",
   "mobile.server.threads.reopen": "恢复",
   "mobile.server.threads.closedNote": "此话题已归档。恢复后才能发送消息。",
   "mobile.server.threads.queued": "在此话题中等待的消息",

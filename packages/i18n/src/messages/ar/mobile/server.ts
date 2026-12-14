@@ -414,6 +414,8 @@ export const messages = {
   "mobile.server.threads.actions": "إجراءات السلسلة",
   "mobile.server.threads.stop": "إيقاف السلسلة",
   "mobile.server.threads.close": "أرشفة",
+  "mobile.server.threads.archiveNamed": "أرشفة {title}",
+  "mobile.server.threads.closeArchiveAction": "إغلاق إجراء الأرشفة لـ {title}",
   "mobile.server.threads.reopen": "استعادة",
   "mobile.server.threads.closedNote": "هذه السلسلة مؤرشفة. استعدها لإرسال رسالة.",
   "mobile.server.threads.queued": "الرسائل المنتظرة في هذه السلسلة",

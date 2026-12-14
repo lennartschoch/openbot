@@ -14,7 +14,13 @@ import { createSignal, For, onSettled, Show } from "solid-js";
 import { ThreadStatusMark, ThreadStatusText, ThreadTabIcon, threadAttention } from "./ThreadStatusMark";
 import { ThreadTabMenuItems } from "./ThreadTabMenuItems";
 import { ThreadTitle } from "./ThreadTitle";
-import type { ThreadHeaderProps, ThreadRowMode, ThreadStem } from "./thread-types";
+import {
+  type ThreadHeaderProps,
+  type ThreadItem,
+  type ThreadRowMode,
+  type ThreadStem,
+  threadBusy,
+} from "./thread-types";
 
 export function ThreadStemMark(props: { stem: ThreadStem }) {
   return (
@@ -124,6 +130,10 @@ function ThreadMenuTrigger(
   );
 }
 
+function canArchiveInBatch(thread: ThreadItem): boolean {
+  return thread.kind === "side" && !threadBusy(thread.status) && thread.status.kind !== "queued";
+}
+
 export function ThreadMenu(props: ThreadHeaderProps & { mode: ThreadRowMode }) {
   const { t, format } = useText();
   let archivedMenu: HTMLDivElement | undefined;
@@ -135,6 +145,10 @@ export function ThreadMenu(props: ThreadHeaderProps & { mode: ThreadRowMode }) {
     setActionsId(props.activeId);
     actionsAnchor?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
   };
+  const showArchiveAll = () => props.onArchiveAll !== undefined && props.threads.length > 0;
+  const archiveAllDisabled = () => !props.threads.some(canArchiveInBatch);
+  const showArchived = () => props.archived.length > 0 || props.olderArchived !== undefined;
+  const showFooter = () => showArchiveAll() || showArchived();
   return (
     <>
       <DropdownMenu.Root open={listOpen()} onOpenChange={setListOpen} placement="bottom-start" gutter={4}>
@@ -149,52 +163,60 @@ export function ThreadMenu(props: ThreadHeaderProps & { mode: ThreadRowMode }) {
               <DropdownMenu.Separator />
               <ThreadMenuList {...props} />
             </Show>
-            <Show when={props.archived.length > 0 || props.olderArchived}>
+            <Show when={showFooter()}>
               <DropdownMenu.Separator />
-              <DropdownMenu.Sub>
-                <DropdownMenu.SubTrigger>
+              <Show when={showArchiveAll()}>
+                <DropdownMenu.Item disabled={archiveAllDisabled()} onSelectAfterClose={() => props.onArchiveAll?.()}>
                   <Archive class="agent-context-icon size-4" aria-hidden="true" />
-                  <span>{t("conversation.threads.archived")}</span>
-                  <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.SubContent
-                    ref={(element: HTMLDivElement) => {
-                      archivedMenu = element;
-                    }}
-                    class="ui-action-menu agent-context-menu agent-context-submenu agent-threads-archived"
-                  >
-                    <For each={props.archived}>
-                      {(thread) => (
-                        <DropdownMenu.Item
-                          class="agent-threads-menu-item"
-                          onSelectAfterClose={() => props.onRestore(thread.id)}
-                        >
-                          <ThreadTitle class="agent-threads-menu-title" title={thread.title} naming={thread.naming} />
-                          <span class="agent-threads-menu-time ui-menu-trailing">
-                            {sidebarMessageTime(thread.updatedAt, format)}
-                          </span>
-                        </DropdownMenu.Item>
-                      )}
-                    </For>
-                    <Show when={props.olderArchived}>
-                      {(older) => (
-                        <DropdownMenu.Item
-                          class="agent-threads-menu-item"
-                          closeOnSelect={false}
-                          disabled={older().loading}
-                          onSelect={() => {
-                            archivedMenu?.focus();
-                            props.onShowOlderArchived?.();
-                          }}
-                        >
-                          {t("conversation.threads.archivedOlder")}
-                        </DropdownMenu.Item>
-                      )}
-                    </Show>
-                  </DropdownMenu.SubContent>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Sub>
+                  <span>{t("conversation.threads.archiveAll")}</span>
+                </DropdownMenu.Item>
+              </Show>
+              <Show when={showArchived()}>
+                <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger>
+                    <Archive class="agent-context-icon size-4" aria-hidden="true" />
+                    <span>{t("conversation.threads.archived")}</span>
+                    <ChevronRight class="agent-context-submenu-chevron size-4" aria-hidden="true" />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.SubContent
+                      ref={(element: HTMLDivElement) => {
+                        archivedMenu = element;
+                      }}
+                      class="ui-action-menu agent-context-menu agent-context-submenu agent-threads-archived"
+                    >
+                      <For each={props.archived}>
+                        {(thread) => (
+                          <DropdownMenu.Item
+                            class="agent-threads-menu-item"
+                            onSelectAfterClose={() => props.onRestore(thread.id)}
+                          >
+                            <ThreadTitle class="agent-threads-menu-title" title={thread.title} naming={thread.naming} />
+                            <span class="agent-threads-menu-time ui-menu-trailing">
+                              {sidebarMessageTime(thread.updatedAt, format)}
+                            </span>
+                          </DropdownMenu.Item>
+                        )}
+                      </For>
+                      <Show when={props.olderArchived}>
+                        {(older) => (
+                          <DropdownMenu.Item
+                            class="agent-threads-menu-item"
+                            closeOnSelect={false}
+                            disabled={older().loading}
+                            onSelect={() => {
+                              archivedMenu?.focus();
+                              props.onShowOlderArchived?.();
+                            }}
+                          >
+                            {t("conversation.threads.archivedOlder")}
+                          </DropdownMenu.Item>
+                        )}
+                      </Show>
+                    </DropdownMenu.SubContent>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Sub>
+              </Show>
             </Show>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

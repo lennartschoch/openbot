@@ -23,6 +23,16 @@ const NO_TABS: AgentThreadTabs = { open: [], active: null, side: [] };
 const BEFORE_ANY_THREAD = new Date(0).toISOString();
 const OTHER_WINDOW_DELAY_MS = 5_000;
 
+function mergeRestoredTabs(
+  previous: readonly string[],
+  current: readonly string[],
+  reopened: ReadonlySet<string>,
+): string[] {
+  const kept = previous.filter((id) => current.includes(id) || reopened.has(id));
+  const seen = new Set(kept);
+  return [...kept, ...current.filter((id) => !seen.has(id))];
+}
+
 export interface AgentThreadTabsOptions {
   serverId: () => string;
   activeAgentId: () => string | undefined;
@@ -204,10 +214,80 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
     writeTabs(agentId, { open: keptIds(agentId), active: active === MAIN_THREAD_ID ? null : active, side });
   }
 
+  const archiving = new Set<string>();
+
   async function archive(agentId: string, id: string): Promise<void> {
     if (!(await tasks.closeTask(agentId, id)) || !scopeIsCurrent()) return;
     if (storedTabs(agentId).side.includes(id)) closeSide(agentId, id);
     else close(agentId, id);
+  }
+
+  async function archiveAll(agentId: string): Promise<void> {
+    const candidates = (tasks.snapshot(agentId)?.tasks ?? [])
+      .filter((entry) => entry.state === "idle" && !hidden().has(entry.id) && !archiving.has(entry.id))
+      .map((entry) => entry.id);
+    if (candidates.length === 0) return;
+    const server = serverId();
+    const previousOrder = tabOrder(agentId);
+    const previousOpen = keptIds(agentId);
+    const previousSide = keptSideIds(agentId);
+    const previousActive = activeId(agentId);
+    for (const id of candidates) archiving.add(id);
+    let closed: string[];
+    try {
+      closed = await tasks.closeTasks(agentId, candidates, server);
+    } finally {
+      for (const id of candidates) archiving.delete(id);
+    }
+    if (closed.length === 0 || !scopeIsCurrent() || serverId() !== server) return;
+    const closedSet = new Set(closed);
+    const nextOrder = tabOrder(agentId).filter((entry) => !closedSet.has(entry));
+    const rawActive = storedTabs(agentId).active ?? MAIN_THREAD_ID;
+    let nextActive: string;
+    if (rawActive === previousActive && closedSet.has(previousActive)) {
+      const previousIndex = previousOrder.indexOf(previousActive);
+      nextActive =
+        previousIndex > 0
+          ? (previousOrder.slice(0, previousIndex).findLast((entry) => nextOrder.includes(entry)) ?? MAIN_THREAD_ID)
+          : MAIN_THREAD_ID;
+    } else if (closedSet.has(rawActive)) {
+      nextActive = MAIN_THREAD_ID;
+    } else {
+      nextActive = activeId(agentId);
+    }
+    const nextOpen = keptIds(agentId).filter((entry) => !closedSet.has(entry));
+    const nextSide = keptSideIds(agentId).filter((entry) => !closedSet.has(entry));
+    writeTabs(agentId, {
+      open: nextOpen,
+      active: nextActive === MAIN_THREAD_ID ? null : nextActive,
+      side: nextSide,
+    });
+    const toastId = `agent-thread-archive-all-${server}-${agentId}`;
+    let undone = false;
+    async function undo(): Promise<void> {
+      if (undone) return;
+      undone = true;
+      toast.dismiss(toastId);
+      const reopened = await tasks.reopenTasks(agentId, closed, server);
+      if (reopened.length === 0 || !scopeIsCurrent() || serverId() !== server) return;
+      const reopenedSet = new Set(reopened);
+      const currentActive = activeId(agentId);
+      const restoredActive =
+        currentActive === nextActive && previousActive !== nextActive && reopenedSet.has(previousActive)
+          ? previousActive
+          : currentActive;
+      writeTabs(agentId, {
+        open: mergeRestoredTabs(previousOpen, keptIds(agentId), reopenedSet),
+        active: restoredActive === MAIN_THREAD_ID ? null : restoredActive,
+        side: mergeRestoredTabs(previousSide, keptSideIds(agentId), reopenedSet),
+      });
+    }
+    const { t } = currentText();
+    toast(t("conversation.threads.archiveAllUndo.title", { count: closed.length }), {
+      id: toastId,
+      duration: TOAST_DURATION,
+      action: { label: t("conversation.threads.deleteUndo.action"), onClick: () => void undo() },
+    });
   }
 
   async function restore(agentId: string, id: string): Promise<void> {
@@ -485,6 +565,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
     closeSide,
     moveSide,
     archive,
+    archiveAll,
     restore,
     rename,
     remove,

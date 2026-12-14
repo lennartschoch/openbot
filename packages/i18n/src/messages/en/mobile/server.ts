@@ -342,6 +342,8 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.threads.actions": "Thread actions",
   "mobile.server.threads.stop": "Stop thread",
   "mobile.server.threads.close": "Archive",
+  "mobile.server.threads.archiveNamed": "Archive {title}",
+  "mobile.server.threads.closeArchiveAction": "Close archive action for {title}",
   "mobile.server.threads.reopen": "Restore",
   "mobile.server.threads.closedNote": "This thread is archived. Restore it to send a message.",
   "mobile.server.threads.queued": "Messages that wait in this thread",

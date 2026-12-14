@@ -390,6 +390,8 @@ export const messages = {
   "mobile.server.threads.actions": "Действия с веткой",
   "mobile.server.threads.stop": "Остановить ветку",
   "mobile.server.threads.close": "Архивировать",
+  "mobile.server.threads.archiveNamed": "Архивировать {title}",
+  "mobile.server.threads.closeArchiveAction": "Закрыть действие «Архивировать» для {title}",
   "mobile.server.threads.reopen": "Восстановить",
   "mobile.server.threads.closedNote": "Эта ветка в архиве. Восстановите её, чтобы отправить сообщение.",
   "mobile.server.threads.queued": "Сообщения, ожидающие в этой ветке",

@@ -5,6 +5,7 @@ import {
   MAIN_THREAD_ID,
   type ThreadItem,
   type ThreadStatus,
+  threadBusy,
 } from "@openbot/ui/features/conversation/threads/thread-types";
 import { createStore } from "solid-js";
 import { fn } from "storybook/test";
@@ -150,6 +151,19 @@ function ThreadHeaderStory(props: HeaderFixture) {
               setState((draft) => {
                 draft.threads = draft.threads.filter((entry) => entry.id !== id);
                 draft.archived.unshift(thread);
+              });
+            }}
+            onArchiveAll={() => {
+              const archived = state.threads.filter(
+                (thread) => !threadBusy(thread.status) && thread.status.kind !== "queued",
+              );
+              if (archived.length === 0) return;
+              const ids = new Set(archived.map((thread) => thread.id));
+              const nextOrder = order().filter((entry) => !ids.has(entry));
+              setOrder(nextOrder, ids.has(state.active) ? MAIN_THREAD_ID : state.active);
+              setState((draft) => {
+                draft.threads = draft.threads.filter((entry) => !ids.has(entry.id));
+                draft.archived.unshift(...archived);
               });
             }}
             onRestore={(id) => {

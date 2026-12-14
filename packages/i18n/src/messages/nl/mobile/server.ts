@@ -347,6 +347,8 @@ export const messages = {
   "mobile.server.threads.actions": "Threadacties",
   "mobile.server.threads.stop": "Thread stoppen",
   "mobile.server.threads.close": "Archiveren",
+  "mobile.server.threads.archiveNamed": "{title} archiveren",
+  "mobile.server.threads.closeArchiveAction": "Archiveeractie voor {title} sluiten",
   "mobile.server.threads.reopen": "Herstellen",
   "mobile.server.threads.closedNote": "Deze thread is gearchiveerd. Herstel hem om een bericht te sturen.",
   "mobile.server.threads.queued": "Berichten die in deze thread wachten",

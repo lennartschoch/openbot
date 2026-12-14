@@ -108,7 +108,9 @@ import {
 import { setHomeSearchUnavailable } from "@/features/search/model/home-search-request";
 import { useAppDrawer } from "@/features/servers/components/app-drawer-shell";
 import { PlanLimitsHeaderButton } from "@/features/servers/components/plan-limits-header-button";
+import { ThreadArchiveUndoBar } from "@/features/servers/components/thread-archive-undo-bar";
 import { usePlanLimits } from "@/features/servers/model/plan-limits";
+import { useThreadArchiveUndo } from "@/features/servers/model/use-thread-archive-undo";
 import { saveChatOrderPreference, useChatOrderPreference } from "@/features/settings/model/chat-order";
 import { useMutedAgentIds } from "@/features/settings/model/notification-levels";
 import { ConnectionHeaderStatus } from "@/features/workspace/components/connection-header-status";
@@ -138,6 +140,7 @@ import {
 import { SplitPaneLayers, useColumnWidth, useSplitLayout } from "@/shared/components/adaptive-split";
 import { AndroidBlurTarget } from "@/shared/components/android-header-blur";
 import { useAppLoadingOverlay, useScreenLoadingLabel } from "@/shared/components/app-loading-overlay";
+import { useBottomFieldMetrics } from "@/shared/components/bottom-field-metrics";
 import { CornerSafeArea } from "@/shared/components/corner-safe-area";
 import { ElementSlot, useElementSlot } from "@/shared/components/element-slot";
 import { LargeTitleBar, useLargeTitleScroll } from "@/shared/components/large-title";
@@ -249,11 +252,13 @@ const TransitioningChatRow = memo(function TransitioningChatRow({
   reveal,
   collapsed,
   replies,
+  onArchiveReply,
 }: ChatRowTarget & {
   index: number;
   reveal: AgentListRevealState;
   collapsed: boolean;
   replies?: readonly QueueEntry[] | undefined;
+  onArchiveReply?: ((entry: QueueEntry) => void) | undefined;
 }) {
   const motion = usePinMotion(agent?.id ?? channel?.id ?? "");
   return (
@@ -267,7 +272,9 @@ const TransitioningChatRow = memo(function TransitioningChatRow({
           {agent ? (
             <>
               <AgentListRow agent={agent} leftInset={15} rightInset={24} />
-              {replies && serverId ? <AgentThreadReplies serverId={serverId} entries={replies} /> : null}
+              {replies && serverId ? (
+                <AgentThreadReplies serverId={serverId} entries={replies} onArchive={onArchiveReply} />
+              ) : null}
             </>
           ) : channel && serverId && channelAgents ? (
             <ChannelListRow
@@ -546,6 +553,16 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
   }, [activeAgents, pinnedAgentIds]);
   const sidebar = sidebarByServer[activeServer.id];
   const attentionQueue = useAttentionQueue(activeServer.id);
+  const threadArchive = useThreadArchiveUndo(activeServer.id);
+  const { archive: archiveThread } = threadArchive;
+  const archiveQueueEntry = useCallback(
+    (entry: QueueEntry) => {
+      const { taskId, agentId, id } = entry.item;
+      if (taskId) archiveThread({ agentId, taskId, queueItemId: id });
+    },
+    [archiveThread],
+  );
+  const { height: searchFieldHeight, bottomGap: searchBottomGap } = useBottomFieldMetrics();
   const { needs: queueEntries, replies: allReplyEntries } = useMemo(
     () => splitAttentionQueue(attentionQueueEntries(attentionQueue.data, activeAgents)),
     [attentionQueue.data, activeAgents],
@@ -798,13 +815,14 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
           agent={item.agent}
           serverId={serverId}
           replies={replyEntries.get(item.agent.id)}
+          onArchiveReply={archiveQueueEntry}
           index={index + rowOffset}
           reveal={listReveal}
           collapsed={row.hidden}
         />
       );
     },
-    [serverId, channelAgents, listReveal, rowOffset, toggleSection, visibleSectionIds, replyEntries],
+    [serverId, channelAgents, listReveal, rowOffset, toggleSection, visibleSectionIds, replyEntries, archiveQueueEntry],
   );
   const renderItem = useCallback(
     (info: { item: ChatListRow; index: number }) => (
@@ -1080,6 +1098,7 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
                   sharedValues={listSharedValues}
                   contentInsetAdjustmentBehavior={scroll.ownsInset ? "never" : "always"}
                   data={rows}
+                  extraData={replyEntries}
                   keyExtractor={listRowKey}
                   renderItem={renderItem}
                   recycleItems={false}
@@ -1148,6 +1167,7 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
                           queue={attentionQueue}
                           entries={queueEntries}
                           replies={replyEntries}
+                          onArchive={archiveQueueEntry}
                         />
                       ) : null}
                       <HomeCardTop
@@ -1230,6 +1250,16 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
       {searchShows ? <HomeSearchResults search={search} barHeight={searchBarOffset} /> : null}
 
       {searchShows && !updateHeader.expanded ? <HomeSearchBar search={search} /> : null}
+
+      <ThreadArchiveUndoBar
+        visible={threadArchive.archived !== null && !search.open && !onboarding.active}
+        bottomOffset={
+          searchShows && !updateHeader.expanded
+            ? searchBottomGap + searchFieldHeight + 12
+            : Math.max(insets.bottom, 16) + 12
+        }
+        onUndo={threadArchive.restore}
+      />
 
       {onboardingReady ? (
         <Animated.View exiting={ONBOARDING_EXIT} style={StyleSheet.absoluteFill}>

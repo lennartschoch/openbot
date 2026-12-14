@@ -347,6 +347,8 @@ export const messages = {
   "mobile.server.threads.actions": "スレッドの操作",
   "mobile.server.threads.stop": "スレッドを停止",
   "mobile.server.threads.close": "アーカイブ",
+  "mobile.server.threads.archiveNamed": "{title} をアーカイブ",
+  "mobile.server.threads.closeArchiveAction": "{title} のアーカイブ操作を閉じる",
   "mobile.server.threads.reopen": "復元",
   "mobile.server.threads.closedNote": "このスレッドはアーカイブされています。メッセージを送るには復元してください。",
   "mobile.server.threads.queued": "このスレッドで待機中のメッセージ",

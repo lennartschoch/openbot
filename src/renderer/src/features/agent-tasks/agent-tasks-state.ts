@@ -826,6 +826,36 @@ export function createAgentTasks(options: AgentTasksOptions) {
     void runAction(() => port().stopTask({ agentId, taskId }), "conversation.threads.error.stop");
   }
 
+  const BATCH_TASK_CONCURRENCY = 4;
+
+  async function runTaskBatch(
+    taskIds: readonly string[],
+    action: (taskId: string) => Promise<void>,
+    fallback: AppTextKey,
+  ): Promise<string[]> {
+    const succeeded = new Set<string>();
+    let firstError: unknown;
+    let hasError = false;
+    for (let index = 0; index < taskIds.length; index += BATCH_TASK_CONCURRENCY) {
+      const chunk = taskIds.slice(index, index + BATCH_TASK_CONCURRENCY);
+      const results = await Promise.allSettled(chunk.map((taskId) => action(taskId)));
+      results.forEach((result, offset) => {
+        const taskId = chunk[offset];
+        if (result.status === "fulfilled") {
+          if (taskId !== undefined) succeeded.add(taskId);
+        } else if (!hasError) {
+          hasError = true;
+          firstError = result.reason;
+        }
+      });
+    }
+    if (hasError && scopeIsCurrent()) {
+      const { t, errorMessage } = currentText();
+      actionToast.error(errorMessage(firstError, t(fallback)));
+    }
+    return taskIds.filter((taskId) => succeeded.has(taskId));
+  }
+
   async function closeTask(agentId: string, taskId: string, serverId?: string): Promise<boolean> {
     const done = await runAction(
       () => port().closeTask({ agentId, taskId }, serverId),
@@ -834,12 +864,28 @@ export function createAgentTasks(options: AgentTasksOptions) {
     return done !== null;
   }
 
+  function closeTasks(agentId: string, taskIds: readonly string[], serverId?: string): Promise<string[]> {
+    return runTaskBatch(
+      taskIds,
+      (taskId) => port().closeTask({ agentId, taskId }, serverId),
+      "conversation.threads.error.archiveAll",
+    );
+  }
+
   async function reopenTask(agentId: string, taskId: string, serverId?: string): Promise<boolean> {
     const done = await runAction(
       () => port().reopenTask({ agentId, taskId }, serverId),
       "conversation.threads.error.restore",
     );
     return done !== null;
+  }
+
+  function reopenTasks(agentId: string, taskIds: readonly string[], serverId?: string): Promise<string[]> {
+    return runTaskBatch(
+      taskIds,
+      (taskId) => port().reopenTask({ agentId, taskId }, serverId),
+      "conversation.threads.error.restoreAll",
+    );
   }
 
   async function renameTask(agentId: string, taskId: string, title: string): Promise<boolean> {
@@ -1041,7 +1087,9 @@ export function createAgentTasks(options: AgentTasksOptions) {
     steerQueuedMessage,
     reorderQueue,
     closeTask,
+    closeTasks,
     reopenTask,
+    reopenTasks,
     renameTask,
     deleteTask,
     canDeleteMessage,

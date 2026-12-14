@@ -352,6 +352,8 @@ export const messages = {
   "mobile.server.threads.actions": "Thread-Aktionen",
   "mobile.server.threads.stop": "Thread stoppen",
   "mobile.server.threads.close": "Archivieren",
+  "mobile.server.threads.archiveNamed": "{title} archivieren",
+  "mobile.server.threads.closeArchiveAction": "Archivierungsaktion für {title} schließen",
   "mobile.server.threads.reopen": "Wiederherstellen",
   "mobile.server.threads.closedNote":
     "Dieser Thread ist archiviert. Stelle ihn wieder her, um eine Nachricht zu senden.",

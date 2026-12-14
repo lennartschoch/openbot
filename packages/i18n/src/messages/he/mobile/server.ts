@@ -358,6 +358,8 @@ export const messages = {
   "mobile.server.threads.actions": "פעולות שרשור",
   "mobile.server.threads.stop": "עצירת השרשור",
   "mobile.server.threads.close": "העברה לארכיון",
+  "mobile.server.threads.archiveNamed": "העברת {title} לארכיון",
+  "mobile.server.threads.closeArchiveAction": "סגירת פעולת ההעברה לארכיון של {title}",
   "mobile.server.threads.reopen": "שחזור",
   "mobile.server.threads.closedNote": "השרשור הזה בארכיון. יש לשחזר אותו כדי לשלוח הודעה.",
   "mobile.server.threads.queued": "הודעות שממתינות בשרשור הזה",

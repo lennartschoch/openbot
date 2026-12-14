@@ -12,7 +12,7 @@ import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { type Href, Link, router } from "expo-router";
-import { Button, Spinner, Typography } from "heroui-native";
+import { Button, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import type { LucideIcon } from "lucide-react-native";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -21,8 +21,9 @@ import MessageCircleQuestionMark from "lucide-react-native/icons/message-circle-
 import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
+import type { PanGesture } from "react-native-gesture-handler";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -49,11 +50,12 @@ import { BloubAvatar } from "@/features/agents/components/bloub-avatar";
 import { CHAT_ROW_AVATAR_SIZE, ChatRowHeading, ChatRowTime } from "@/features/agents/components/chat-row";
 import { FeltCount, FeltSurface } from "@/features/agents/components/felt-surface";
 import type { AttentionQueueState } from "@/features/agents/model/use-attention-queue";
-import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
 import { useWaitingChannel, waitingChannelHref } from "@/features/channels/components/use-waiting-channel";
 import { useAttachmentFile } from "@/features/chat/components/attachment-preview";
 import { useApplyThreadRead } from "@/features/chat/components/use-agent-thread-reads";
+import { useAppDrawer } from "@/features/servers/components/app-drawer-shell";
+import { ThreadArchiveSwipeRow } from "@/features/servers/components/thread-archive-swipe-row";
 import {
   agentListWaitReason,
   useAgentListActivity,
@@ -79,7 +81,6 @@ import { currentText, useText } from "@/shared/lib/text";
 import { END_X } from "@/shared/lib/text-direction";
 import { typeScale } from "@/shared/lib/type-scale";
 
-const UNDO_MS = 5000;
 const BADGE_RING = 3;
 const PRESSED_OPACITY = 0.58;
 const PICTURE_HEIGHT = 84;
@@ -156,12 +157,13 @@ function groupMood(entries: readonly QueueEntry[], live: AvatarMood) {
 interface QueueActions {
   serverId: string;
   offline: boolean;
-  pendingId: string | null;
-  archive: (entry: QueueEntry) => void;
+  archive: ((entry: QueueEntry) => void) | null;
   markRead: ((entry: QueueEntry) => void) | null;
+  openingGesture: PanGesture;
 }
 
-const archivable = (entry: QueueEntry) => entry.item.taskId !== null && entry.kind === "failed";
+const archivable = (entry: QueueEntry) =>
+  entry.item.taskId !== null && (entry.kind === "failed" || entry.kind === "reply");
 
 const readable = (entry: QueueEntry) =>
   entry.item.taskId !== null && entry.item.messageId !== null && (entry.kind === "failed" || entry.kind === "reply");
@@ -224,14 +226,29 @@ function useQueueMarkRead(serverId: string): ((entry: QueueEntry) => void) | nul
   return canMarkRead ? markRead : null;
 }
 
-export function AgentThreadReplies({ serverId, entries }: { serverId: string; entries: readonly QueueEntry[] }) {
+export function AgentThreadReplies({
+  serverId,
+  entries,
+  onArchive,
+}: {
+  serverId: string;
+  entries: readonly QueueEntry[];
+  onArchive?: ((entry: QueueEntry) => void) | undefined;
+}) {
   const markRead = useQueueMarkRead(serverId);
+  const { openingGesture } = useAppDrawer();
   const online = useMobileWorkspaceSelector((workspace) =>
     workspace.servers.some((server) => server.id === serverId && showsOnline(server)),
   );
-  const actions: QueueActions = { serverId, offline: !online, pendingId: null, archive: () => undefined, markRead };
+  const actions: QueueActions = {
+    serverId,
+    offline: !online,
+    archive: onArchive ?? null,
+    markRead,
+    openingGesture,
+  };
   return (
-    <View className="gap-4 pt-2.5 pb-3" style={{ paddingStart: ITEM_INSET, paddingEnd: ROW_END_INSET }}>
+    <View className="pt-0.5 pb-1">
       {entries.map((entry) => (
         <ItemBlock key={entry.item.id} entry={entry} actions={actions} />
       ))}
@@ -244,22 +261,19 @@ export function AttentionQueueSection({
   queue,
   entries,
   replies,
+  onArchive,
 }: {
   serverId: string;
   queue: AttentionQueueState;
   entries: readonly QueueEntry[];
   replies: ReadonlyMap<string, readonly QueueEntry[]>;
+  onArchive: (entry: QueueEntry) => void;
 }) {
   const { t } = useText();
   const reduced = useReducedMotion();
-  const queryScope = useQueryScope();
-  const queryClient = useQueryClient();
-  const { controlAgentTask } = useMobileWorkspaceActions();
+  const { openingGesture } = useAppDrawer();
   const markRead = useQueueMarkRead(serverId);
   const [expanded, setExpanded] = useState(true);
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [archived, setArchived] = useState<QueueEntry | null>(null);
-  const queryKey = useMemo(() => queryKeys.attentionQueue(queryScope, serverId), [queryScope, serverId]);
   const groups = useMemo(
     () =>
       byAgent(entries).map((group) => ({
@@ -269,62 +283,11 @@ export function AttentionQueueSection({
     [entries, replies],
   );
 
-  useEffect(() => {
-    if (!archived) return;
-    const timer = setTimeout(() => setArchived(null), UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [archived]);
-
-  const busy = useRef(false);
-  const archive = useCallback(
-    (entry: QueueEntry) => {
-      const { taskId, agentId, id } = entry.item;
-      if (!taskId || busy.current) return;
-      busy.current = true;
-      void haptics.impact("light");
-      setPendingId(id);
-      const before = queryClient.getQueryData<AttentionQueueSnapshot>(queryKey);
-      controlAgentTask("close", { agentId, taskId }, serverId)
-        .then(() => {
-          queryClient.setQueryData<AttentionQueueSnapshot>(queryKey, (stored) => withoutItem(stored, id));
-          setArchived(entry);
-        })
-        .catch((cause: unknown) => {
-          if (before) queryClient.setQueryData(queryKey, before);
-          const text = currentText();
-          const title = text.t("mobile.server.threads.error.close");
-          showFailureAlert(cause, "team", title, text.errorMessage(cause, title));
-        })
-        .finally(() => {
-          busy.current = false;
-          setPendingId(null);
-        });
-    },
-    [controlAgentTask, queryClient, queryKey, serverId],
-  );
-
-  const restore = useCallback(
-    (entry: QueueEntry) => {
-      const { taskId, agentId } = entry.item;
-      setArchived(null);
-      if (!taskId) return;
-      void haptics.selection();
-      controlAgentTask("reopen", { agentId, taskId }, serverId)
-        .then(() => queryClient.invalidateQueries({ queryKey, exact: true }))
-        .catch((cause: unknown) => {
-          const text = currentText();
-          const title = text.t("mobile.server.threads.error.reopen");
-          showFailureAlert(cause, "team", title, text.errorMessage(cause, title));
-        });
-    },
-    [controlAgentTask, queryClient, queryKey, serverId],
-  );
-
   if (!queue.supported) return null;
   const offline = !queue.online;
   const failed = queue.error !== null && queue.data === undefined;
-  if (!failed && entries.length === 0 && !archived) return null;
-  const actions: QueueActions = { serverId, offline, pendingId, archive, markRead };
+  if (!failed && entries.length === 0) return null;
+  const actions: QueueActions = { serverId, offline, archive: onArchive, markRead, openingGesture };
 
   return (
     <Animated.View
@@ -339,7 +302,6 @@ export function AttentionQueueSection({
           exiting={reduced ? undefined : FadeOut.duration(120)}
         >
           {offline ? <Note>{t("mobile.agent.attention.offline")}</Note> : null}
-          {archived ? <UndoBar onUndo={() => restore(archived)} /> : null}
           {failed ? (
             <ErrorBody onRetry={queue.refetch} />
           ) : (
@@ -395,26 +357,6 @@ function Note({ children }: { children: ReactNode }) {
     <Typography.Paragraph className="px-5 pb-1 text-muted" style={typeScale.caption}>
       {children}
     </Typography.Paragraph>
-  );
-}
-
-function UndoBar({ onUndo }: { onUndo: () => void }) {
-  const { t } = useText();
-  const reduced = useReducedMotion();
-  return (
-    <Animated.View
-      entering={reduced ? undefined : FadeIn.duration(200)}
-      exiting={reduced ? undefined : FadeOut.duration(150)}
-      accessibilityLiveRegion="polite"
-      className="mx-5 mb-1 h-10 flex-row items-center gap-1 self-start rounded-full bg-control ps-4 pe-1"
-    >
-      <Typography type="body-sm" numberOfLines={1} className="shrink">
-        {t("mobile.agent.attention.archived")}
-      </Typography>
-      <Button size="sm" variant="ghost" onPress={onUndo}>
-        <Button.Label>{t("mobile.agent.attention.undo")}</Button.Label>
-      </Button>
-    </Animated.View>
   );
 }
 
@@ -554,7 +496,7 @@ function PictureStrip({ serverId, pictures }: { serverId: string; pictures: read
   );
 }
 
-function menuActions(entry: QueueEntry, offline: boolean, canMarkRead: boolean): MenuAction[] {
+function menuActions(entry: QueueEntry, offline: boolean, canMarkRead: boolean, canArchive: boolean): MenuAction[] {
   const { t } = currentText();
   return [
     ...(canMarkRead && readable(entry)
@@ -567,7 +509,7 @@ function menuActions(entry: QueueEntry, offline: boolean, canMarkRead: boolean):
           } satisfies MenuAction,
         ]
       : []),
-    ...(archivable(entry)
+    ...(canArchive && archivable(entry)
       ? [
           {
             id: "archive",
@@ -592,9 +534,9 @@ function AgentGroup({ group, actions }: { group: AgentGroupEntries; actions: Que
   let chatHref: Href = agentChatHref(agent);
   if (waitingChannel && activity) chatHref = waitingChannelHref(waitingChannel.id, agent.serverId, agent.id, activity);
   return (
-    <View className="pb-3">
+    <View className="pb-1">
       <GroupHeader agent={agent} entries={group.entries} activity={activity} href={chatHref} />
-      <View className="gap-4 pt-2.5" style={{ paddingStart: ITEM_INSET, paddingEnd: ROW_END_INSET }}>
+      <View className="pt-0.5">
         {group.entries.map((entry) => (
           <Animated.View
             key={entry.item.id}
@@ -716,13 +658,17 @@ function ItemBlock({
   const { serverId, offline } = actions;
   const { item, kind } = entry;
   const href = entryHref(serverId, entry, chatHref);
-  const pending = actions.pendingId === item.id;
   const [menuKey, setMenuKey] = useState(0);
   const title = item.title || t(KIND_STATE[kind]);
-  const canArchive = archivable(entry) && !offline;
+  const canArchiveAction = actions.archive !== null && archivable(entry);
+  const canArchive = canArchiveAction && !offline;
   const canMarkReadNow = actions.markRead !== null && readable(entry) && !offline;
+  const triggerArchive = () => {
+    void haptics.impact("light");
+    actions.archive?.(entry);
+  };
   const onMenu = (id: string) => {
-    if (id === "archive") actions.archive(entry);
+    if (id === "archive") triggerArchive();
     if (id === "markRead") actions.markRead?.(entry);
     if (id === "open") router.push(href);
     if (id === "threads") showInThreads(serverId, entry);
@@ -741,9 +687,16 @@ function ItemBlock({
       onLongPress={isAndroid ? () => setMenuKey((key) => key + 1) : undefined}
     >
       {({ pressed }) => (
-        <View className="w-full gap-1" style={{ opacity: pending ? 0.5 : pressed ? PRESSED_OPACITY : 1 }}>
+        <View
+          className="w-full gap-1 py-2"
+          style={{
+            paddingStart: ITEM_INSET,
+            paddingEnd: ROW_END_INSET,
+            opacity: pressed ? PRESSED_OPACITY : 1,
+          }}
+        >
           <View className="flex-row items-center gap-2">
-            {pending ? <Spinner size="sm" /> : kind === "reply" ? <ThreadMark /> : <KindChip kind={kind} />}
+            {kind === "reply" ? <ThreadMark /> : <KindChip kind={kind} />}
             <Typography.Paragraph numberOfLines={1} className="min-w-0 flex-1 font-medium" style={typeScale.chatDetail}>
               {title}
             </Typography.Paragraph>
@@ -760,9 +713,9 @@ function ItemBlock({
     </Pressable>
   );
   const canMarkRead = actions.markRead !== null && readable(entry);
-  const hasMenu = canMarkRead || archivable(entry) || item.taskId !== null;
-  if (!isAndroid)
-    return hasMenu ? (
+  const hasMenu = canMarkRead || canArchiveAction || item.taskId !== null;
+  const content = !isAndroid ? (
+    hasMenu ? (
       <Link href={href} asChild>
         <Link.Trigger>{block}</Link.Trigger>
         <Link.Menu>
@@ -771,8 +724,8 @@ function ItemBlock({
               {t("mobile.agent.menu.markRead")}
             </Link.MenuAction>
           ) : null}
-          {archivable(entry) ? (
-            <Link.MenuAction icon="archivebox" disabled={offline} onPress={() => actions.archive(entry)}>
+          {canArchiveAction ? (
+            <Link.MenuAction icon="archivebox" disabled={offline} onPress={triggerArchive}>
               {t("mobile.server.threads.close")}
             </Link.MenuAction>
           ) : null}
@@ -787,8 +740,8 @@ function ItemBlock({
       <Link href={href} asChild>
         <Link.Trigger>{block}</Link.Trigger>
       </Link>
-    );
-  return (
+    )
+  ) : (
     <View>
       <Link href={href} asChild>
         <Link.Trigger>{block}</Link.Trigger>
@@ -797,7 +750,7 @@ function ItemBlock({
         <AndroidRowMenu key={menuKey}>
           {(size) => (
             <OpenRowMenu
-              actions={menuActions(entry, offline, actions.markRead !== null)}
+              actions={menuActions(entry, offline, actions.markRead !== null, actions.archive !== null)}
               size={size}
               onClose={() => setMenuKey(0)}
               onAction={onMenu}
@@ -806,5 +759,16 @@ function ItemBlock({
         </AndroidRowMenu>
       ) : null}
     </View>
+  );
+  if (!canArchiveAction) return content;
+  return (
+    <ThreadArchiveSwipeRow
+      title={title}
+      enabled={canArchive}
+      openingGesture={actions.openingGesture}
+      onArchive={() => actions.archive?.(entry)}
+    >
+      {content}
+    </ThreadArchiveSwipeRow>
   );
 }
