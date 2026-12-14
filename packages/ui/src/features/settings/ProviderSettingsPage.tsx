@@ -155,12 +155,15 @@ export interface ProviderEnvironmentControl {
   onSave: (variables: ProviderEnvironmentVariableInput[]) => void;
 }
 
-export interface ProviderClaudeUserSetup {
+export interface ProviderSwitchSetting {
   value: boolean | null;
   pending: boolean;
   error: string | null;
-  remote?: boolean;
   onChange: (enabled: boolean) => void;
+}
+
+export interface ProviderClaudeUserSetup extends ProviderSwitchSetting {
+  remote?: boolean;
 }
 
 export interface ProviderModelVisibilityControl {
@@ -199,6 +202,7 @@ export interface ProviderSettingsPageProps extends ProviderRowHost {
   claudeUserSetup?: ProviderClaudeUserSetup | undefined;
   /** "Load my Claude Code MCP servers", on the same card. This computer only, like `claudeUserSetup`. */
   claudeUserMcp?: ProviderClaudeUserSetup | undefined;
+  promptSuggestions?: ProviderSwitchSetting | undefined;
   compactionSize?: ((provider: AgentProviderId) => ProviderCompactionSize | undefined) | undefined;
   environment?: ((provider: AgentProviderId) => ProviderEnvironmentControl | undefined) | undefined;
   modelVisibility?: ((provider: AgentProviderId) => ProviderModelVisibilityControl) | undefined;
@@ -652,6 +656,9 @@ function ProviderPage(props: PageProps) {
         </Show>
         <Show when={props.option.id === "claude" && props.claudeUserSetup}>
           {(setup) => <ClaudeUserSetupSection setup={setup()} mcp={props.claudeUserMcp} disabled={props.disabled} />}
+        </Show>
+        <Show when={(props.option.id === "claude" || props.option.id === "codex") && props.promptSuggestions}>
+          {(suggestions) => <PromptSuggestionsSection suggestions={suggestions()} disabled={props.disabled} />}
         </Show>
         <Show when={models()}>{(control) => <ModelsSection control={control()} />}</Show>
         <Show when={isProviderEnvironmentProvider(props.option.id) && environment()}>
@@ -2139,17 +2146,17 @@ function ClaudeUserSetupSection(props: {
   disabled: boolean | undefined;
 }) {
   const { t } = useText();
-  function claudeUserSetupDescription(): string {
-    if (props.setup.remote === true) return t("provider.settings.claudeUserSetupServerDescription");
-    return t("provider.settings.claudeUserSetupDescription");
-  }
   return (
     <SettingsSection title={t("provider.settings.claudeSetup")}>
       <ItemGroup class="settings-modal-card">
         <ClaudeSwitchRow
           labelId="provider-settings-claude-setup-label"
           title={t("provider.settings.claudeUserSetup")}
-          description={claudeUserSetupDescription()}
+          description={
+            props.setup.remote === true
+              ? t("provider.settings.claudeUserSetupServerDescription")
+              : t("provider.settings.claudeUserSetupDescription")
+          }
           control={props.setup}
           disabled={props.disabled}
         />
@@ -2164,6 +2171,59 @@ function ClaudeUserSetupSection(props: {
             />
           )}
         </Show>
+      </ItemGroup>
+    </SettingsSection>
+  );
+}
+
+function PromptSuggestionsSection(props: { suggestions: ProviderSwitchSetting; disabled: boolean | undefined }) {
+  const { t } = useText();
+  return (
+    <ProviderSwitchSection
+      title={t("provider.settings.suggestions")}
+      label={t("provider.settings.promptSuggestions")}
+      description={t("provider.settings.promptSuggestionsDescription")}
+      labelId="provider-settings-prompt-suggestions-label"
+      setting={props.suggestions}
+      disabled={props.disabled}
+    />
+  );
+}
+
+function ProviderSwitchSection(props: {
+  title: string;
+  label: string;
+  description: string;
+  labelId: string;
+  setting: ProviderSwitchSetting;
+  disabled: boolean | undefined;
+}) {
+  return (
+    <SettingsSection title={props.title}>
+      <ItemGroup class="settings-modal-card">
+        <Item class="settings-modal-row">
+          <ItemContent>
+            <ItemTitle id={props.labelId}>{props.label}</ItemTitle>
+            <Show when={props.setting.error} fallback={<ItemDescription>{props.description}</ItemDescription>}>
+              {(message) => (
+                <ItemDescription class="provider-settings-error" role="alert">
+                  {message()}
+                </ItemDescription>
+              )}
+            </Show>
+          </ItemContent>
+          <Show when={props.setting.value !== null}>
+            <ItemActions>
+              <Switch
+                checked={props.setting.value === true}
+                disabled={Boolean(props.disabled || props.setting.pending)}
+                aria-busy={props.setting.pending ? "true" : "false"}
+                aria-labelledby={props.labelId}
+                onChange={(enabled: boolean) => props.setting.onChange(enabled)}
+              />
+            </ItemActions>
+          </Show>
+        </Item>
       </ItemGroup>
     </SettingsSection>
   );

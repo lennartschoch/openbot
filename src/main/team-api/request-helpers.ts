@@ -14,6 +14,7 @@ import {
   type CreateAgentInput,
   canAdministerServer,
   conversationMessageSender,
+  DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX,
   HOSTED_SITE_EVENT_ITEM_TYPE_PREFIX,
   isAgentModel,
   isAgentProvider,
@@ -43,6 +44,7 @@ import {
   supportsTeamSemanticTags,
   TEAM_AGENT_CREATE_MODEL_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
+import { DASHBOARD_PAGES_CAPABILITY } from "@openbot/contracts/team-protocol/dashboard-pages-v1";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
 import { PROVIDER_MANY_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-many-accounts-v1";
 import { PROVIDER_MANY_ACCOUNTS_V2_CAPABILITY } from "@openbot/contracts/team-protocol/provider-many-accounts-v2";
@@ -203,6 +205,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
   excludeRoutineQuietAnswers: boolean;
   excludeSettingLinks?: boolean;
   excludeAgentHandoffs?: boolean;
+  excludeDashboardPageEvents?: boolean;
 } {
   return {
     excludeRoutineEvents: !capabilities.has("routine-event-markers"),
@@ -211,6 +214,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
     excludeRoutineQuietAnswers: !capabilities.has(ROUTINE_QUIET_ANSWERS_CAPABILITY),
     excludeSettingLinks: !capabilities.has(SETTING_LINK_MARKERS_CAPABILITY),
     excludeAgentHandoffs: !capabilities.has(AGENT_HANDOFF_CAPABILITY),
+    excludeDashboardPageEvents: !capabilities.has(DASHBOARD_PAGES_CAPABILITY),
   };
 }
 
@@ -227,6 +231,7 @@ export function markerSupported(itemType: string | undefined, capabilities: Read
   }
   if (itemType?.startsWith(SETTING_LINK_ITEM_TYPE_PREFIX)) return capabilities.has(SETTING_LINK_MARKERS_CAPABILITY);
   if (itemType?.startsWith(AGENT_HANDOFF_ITEM_TYPE_PREFIX)) return capabilities.has(AGENT_HANDOFF_CAPABILITY);
+  if (itemType?.startsWith(DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX)) return capabilities.has(DASHBOARD_PAGES_CAPABILITY);
   return true;
 }
 

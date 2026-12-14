@@ -460,6 +460,9 @@ export function decodeMobileConnectedDevices(value: unknown): MobileConnectedDev
       connectedAt: requiredNumber(device, "connectedAt"),
       lastActiveAt: requiredNumber(device, "lastActiveAt"),
       via: device.via === "link" ? "link" : "code",
+      ...(device.connectLinkHostId === undefined
+        ? {}
+        : { connectLinkHostId: requiredString(device, "connectLinkHostId") }),
     };
   });
 }
