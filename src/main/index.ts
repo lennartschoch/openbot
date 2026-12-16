@@ -137,6 +137,7 @@ import { screenAskIpcHandlers } from "./ipc/screen-ask-handlers";
 import { sharedTableIpcHandlers } from "./ipc/shared-table-handlers";
 import { skillIpcHandlers } from "./ipc/skill-handlers";
 import { storageIpcHandlers } from "./ipc/storage-handlers";
+import { t3CodeIpcHandlers } from "./ipc/t3-code-handlers";
 import { teamIpcHandlers } from "./ipc/team-handlers";
 import { terminalIpcHandlers } from "./ipc/terminal-handlers";
 import { updateIpcHandlers } from "./ipc/update-handlers";
@@ -340,6 +341,7 @@ if (configureLinuxPasswordStore())
 if (commandLineUserDataDirectory) {
   app.setPath("userData", resolve(commandLineUserDataDirectory));
 } else if (!app.isPackaged) {
+  app.commandLine.appendSwitch("disable-http-cache");
   app.setPath(
     "userData",
     join(
@@ -835,6 +837,7 @@ function registerIpcHandlers({
   browserPictureInPicture,
   detachedBrowserWindow,
   localSignIn,
+  humanCheck,
   browserDock,
   browserView,
   updater,
@@ -877,7 +880,9 @@ function registerIpcHandlers({
   promptCacheTtl,
   claudeUserSetup,
   cacheExpiryCompaction,
+  backgroundCompaction,
   promptSuggestions,
+  voiceAudio,
   mediaApprovalCredits,
   googleAppsUsage,
   creditAsks,
@@ -1021,6 +1026,8 @@ function registerIpcHandlers({
     ...browserDockIpcHandlers({ browserDock }),
     ...computerUseIpcHandlers({
       cuaDriver,
+      hasScreenRecordingAccess: () =>
+        process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") === "granted",
       openExternal: (url) => shell.openExternal(url),
       permissionHelp: computerUsePermissionHelp,
     }),
@@ -1058,6 +1065,7 @@ function registerIpcHandlers({
     }),
     ...accountIpcHandlers({
       centralAuth,
+      humanCheck,
       host,
       selectedMobileHost: () =>
         remoteServers.mobileConnectHost() ?? (localServers?.defaultServerDeleted ? null : undefined),
@@ -1127,6 +1135,7 @@ function registerIpcHandlers({
         ? join(process.resourcesPath, "agent-import")
         : resolve(__dirname, "../../resources/agent-import"),
     }),
+    ...t3CodeIpcHandlers({ remoteServers }),
     ...instanceTransferIpcHandlers({
       instanceTransfer,
       remoteServers,
@@ -1210,7 +1219,9 @@ function registerIpcHandlers({
       promptCacheTtl,
       claudeUserSetup,
       cacheExpiryCompaction,
+      backgroundCompaction,
       promptSuggestions,
+      voiceAudio,
       mediaApprovalCredits,
       googleAppsUsage,
       contextCompactionSizes,
@@ -1292,6 +1303,7 @@ function registerIpcHandlers({
       }),
       openExternal: openLink,
       modelVisibility,
+      voiceAudio,
       closeChatNotifications,
       creditAsks,
       recapTimeZone: () => serverTimezone.get().timezone ?? "UTC",
@@ -2048,7 +2060,12 @@ if (!hasSingleInstanceLock) {
             logger.warn("Unable to stop remote control:", toLogValue(error)),
           );
         },
-        stopComputerUse: (agentId) => Effect.runFork(built.cuaDriver.stopAgentComputerUse(agentId)),
+        stopComputerUse: (agentId) =>
+          Effect.runFork(
+            built.remoteComputerUse.label(agentId)
+              ? built.remoteComputerUse.stop(agentId)
+              : built.cuaDriver.stopAgentComputerUse(agentId),
+          ),
       });
       const tray = backgroundTray;
       tray.sync(appBehavior.keepRunningInBackground);
@@ -2063,7 +2080,7 @@ if (!hasSingleInstanceLock) {
         const names = new Map(service.listAgents().map((agent) => [agent.id, agent.name]));
         tray.setComputerUse(
           sessions.flatMap(({ agentId }) => {
-            const name = names.get(agentId);
+            const name = names.get(agentId) ?? built.remoteComputerUse.label(agentId)?.name;
             return name === undefined ? [] : [{ agentId, name }];
           }),
         );
@@ -2102,11 +2119,21 @@ if (!hasSingleInstanceLock) {
           sendToRenderer(window, IPC_ENDPOINTS.app.appLogoColorPreference, preference);
         }
       });
+      const isAppWindow = (window: BrowserWindow | null) =>
+        window !== null && (window === windowHolder.current || windows.getSecondaryWindows().includes(window));
       setWindowAppearance(appearance.preference);
+      const pendingAppearance = new WeakSet<BrowserWindow>();
       appearance.subscribe((preference) => {
         setWindowAppearance(preference);
         for (const window of BrowserWindow.getAllWindows()) {
-          sendToRenderer(window, IPC_ENDPOINTS.app.appAppearancePreference, preference);
+          if (sendToRenderer(window, IPC_ENDPOINTS.app.appAppearancePreference, preference)) continue;
+          if (!isAppWindow(window) || pendingAppearance.has(window) || window.isDestroyed()) continue;
+          if (window.webContents.isDestroyed() || !window.webContents.isLoadingMainFrame()) continue;
+          pendingAppearance.add(window);
+          window.webContents.once("did-stop-loading", () => {
+            pendingAppearance.delete(window);
+            sendToRenderer(window, IPC_ENDPOINTS.app.appAppearancePreference, appearance.preference);
+          });
         }
       });
       interfaceSize.subscribe((preference) => {
@@ -2222,8 +2249,6 @@ if (!hasSingleInstanceLock) {
             ),
           );
       });
-      const isAppWindow = (window: BrowserWindow | null) =>
-        window !== null && (window === windowHolder.current || windows.getSecondaryWindows().includes(window));
       app.on("browser-window-focus", (_event, window) => {
         if (isAppWindow(window)) {
           startDirectoryWatch();
