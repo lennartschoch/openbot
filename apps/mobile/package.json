@@ -106,6 +106,7 @@
     "heroui-native": "^1.1.2",
     "jsqr": "1.4.0",
     "katex": "catalog:",
+    "lucide-react-native": "^1.84.0",
     "marked": "catalog:",
     "marked-cjk-friendly": "catalog:",
     "mermaid": "catalog:",

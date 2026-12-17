@@ -280,6 +280,15 @@ release can report where it came from. Resolve conflicts by hand, then run
   Kotlin `var enabled` collides with the inherited `View.setEnabled(boolean)` (upstream merged it
   uncompilable). Keep the rename; the JS `Prop("enabled")` name is unchanged.
 - `apps/mobile/src/features/app-update/model/app-update.ts`: store links point at this repository.
+- **Keep `lucide-react-native` in `apps/mobile/package.json`.** Upstream removed the dependency in
+  #31313, which replaced lucide icons with OpenBot icons across clients, but the fork-only assistant
+  screens (`apps/mobile/src/features/assistant/`) and swipe-to-archive
+  (`thread-archive-swipe-row.tsx`) import per-icon paths such as
+  `lucide-react-native/icons/audio-waveform`. The v0.90.0 sync merge dropped the declaration with
+  upstream's removal, and the fork.59 and fork.60 Android builds then failed with
+  `Unable to resolve "lucide-react-native/icons/audio-waveform"`. The old
+  `patches/lucide-react-native@1.84.0.patch`, which added a `./context` export, is not needed:
+  nothing imports `lucide-react-native/context` any more.
 - `electron-builder.yml` keeps upstream's `publish.owner`/`repo`. The release workflow overrides
   them on the command line, so the file needs no edit.
 - **Every release lookup reads `lennartschoch/openbot`, never `nightly-labs/openbot`.** Upstream
