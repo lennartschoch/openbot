@@ -11,6 +11,8 @@ import { RowIcon } from "@/features/settings/components/settings-row-icon";
 import { useBillingState } from "@/features/settings/model/billing";
 import { serverCreditHint, useCreditsState } from "@/features/settings/model/credits";
 import { shortcutsSupported } from "@/features/shortcuts/shortcuts-native";
+import { useSavedCustomWidgets } from "@/features/widgets/model/custom-widget-cache";
+import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { ProfileAvatar } from "@/shared/components/profile-avatar";
 import { useRefreshedMobileFeature } from "@/shared/lib/mobile-features";
 import { useText } from "@/shared/lib/text";
@@ -21,6 +23,7 @@ import {
   Info,
   Languages,
   Layers2,
+  LayoutGrid,
   Lock,
   MessageCircleQuestionMark,
   MessagesSquare,
@@ -49,6 +52,10 @@ export function SettingsScreen() {
   const creditHint = serverCreditHint(credits.data, text);
   const { refetch: refetchCredits, dataUpdatedAt: creditsUpdatedAt } = credits;
   const signedIn = session !== null;
+  const widgetsSupported = useMobileWorkspaceSelector((workspace) =>
+    workspace.servers.some((server) => workspace.canUseCustomWidgets(server.id)),
+  );
+  const widgetsSaved = useSavedCustomWidgets((state) => Object.keys(state.servers).length > 0);
   useFocusEffect(
     useCallback(() => {
       if (signedIn && Date.now() - creditsUpdatedAt > CREDITS_FRESH_MS) void refetchCredits({ cancelRefetch: false });
@@ -145,6 +152,11 @@ export function SettingsScreen() {
         {androidAssistantSupported ? (
           <SettingsRow leading={<RowIcon icon={Sparkles} />} onPress={() => router.push("/settings/assistant")}>
             <Typography.Paragraph>{t("mobile.assistant.settings.title")}</Typography.Paragraph>
+          </SettingsRow>
+        ) : null}
+        {widgetsSupported || widgetsSaved ? (
+          <SettingsRow leading={<RowIcon icon={LayoutGrid} />} onPress={() => router.push("/settings/widgets")}>
+            <Typography.Paragraph>{t("mobile.widget.custom.settings.title")}</Typography.Paragraph>
           </SettingsRow>
         ) : null}
       </SettingsSection>

@@ -82,6 +82,7 @@ export const messages = {
   "error.team.agentColorsUnsupported": "Esta conexão não oferece suporte a cores de agentes.",
   "error.team.agentVoicesUnsupported": "Esta conexão não oferece suporte a vozes de agentes.",
   "error.team.voiceAudioUnsupported": "Esta conexão não pode enviar gravações de voz para os modelos.",
+  "error.team.spokenMessagesUnsupported": "Esta conexão não pode enviar mensagens de uma chamada de voz.",
   "error.team.chatColorsUnsupported": "Esta conexão não oferece suporte a cores de chat.",
   "error.team.routineRunPlaceUnsupported": "Esta conexão não pode alterar onde uma rotina é executada.",
   "error.team.routinePauseReasonsUnsupported": "Esta conexão não pode mostrar por que uma rotina está pausada.",
@@ -105,6 +106,8 @@ export const messages = {
   "error.team.sidebarFoldersUnsupported": "Esta conexão não oferece suporte a pastas dentro de pastas.",
   "error.team.libraryFoldersUnsupported": "Esta conexão não oferece suporte a pastas da Biblioteca.",
   "error.team.dashboardUnsupported": "Esta conexão não oferece suporte ao Painel.",
+  "error.team.customWidgetsUnsupported": "Esta conexão não oferece suporte a widgets da tela de início.",
+  "error.team.dashboardPagesUnsupported": "Esta conexão não oferece suporte às páginas do Painel.",
   "error.team.workflowFoldersUnsupported": "Esta conexão não oferece suporte a pastas de fluxos de trabalho.",
   "error.team.agentNotificationLevelsUnsupported":
     "Este servidor não pode guardar seu próprio nível de notificações para cada agente. Atualize o OpenBot no computador que o executa.",

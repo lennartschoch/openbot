@@ -81,6 +81,7 @@ export const messages = {
   "error.team.agentColorsUnsupported": "Это подключение не поддерживает цвета агентов.",
   "error.team.agentVoicesUnsupported": "Это подключение не поддерживает голоса агентов.",
   "error.team.voiceAudioUnsupported": "Это подключение не может отправлять голосовые записи моделям.",
+  "error.team.spokenMessagesUnsupported": "Это подключение не может отправлять сообщения из голосового звонка.",
   "error.team.chatColorsUnsupported": "Это подключение не поддерживает цвета чата.",
   "error.team.routineRunPlaceUnsupported": "Это подключение не может изменить, где выполняется регулярная задача.",
   "error.team.routinePauseReasonsUnsupported":
@@ -103,6 +104,8 @@ export const messages = {
   "error.team.sidebarFoldersUnsupported": "Это подключение не поддерживает папки в папках.",
   "error.team.libraryFoldersUnsupported": "Это подключение не поддерживает папки Библиотеки.",
   "error.team.dashboardUnsupported": "Это подключение не поддерживает Панель.",
+  "error.team.customWidgetsUnsupported": "Это подключение не поддерживает виджеты экрана «Домой».",
+  "error.team.dashboardPagesUnsupported": "Это подключение не поддерживает страницы Панели.",
   "error.team.workflowFoldersUnsupported": "Это подключение не поддерживает папки рабочих процессов.",
   "error.team.agentNotificationLevelsUnsupported":
     "Этот сервер не может хранить ваш уровень уведомлений для каждого агента. Обновите OpenBot на компьютере, где он работает.",

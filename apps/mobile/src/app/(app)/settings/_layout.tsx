@@ -36,6 +36,11 @@ export default function SettingsLayout() {
       <Stack.Screen name="assistant-agent" options={{ title: t("mobile.assistant.settings.defaultAgent") }} />
       <Stack.Screen name="assistant-bluetooth" options={{ title: t("mobile.assistant.bluetooth.title") }} />
       <Stack.Screen name="assistant-passcode" options={{ title: t("mobile.assistant.passcode.title") }} />
+      <Stack.Screen name="widgets" options={{ title: t("mobile.widget.custom.settings.title") }} />
+      <Stack.Screen name="widget" options={{ title: t("mobile.widget.custom.settings.detailTitle") }} />
+      <Stack.Screen name="widget-sizes" options={{ title: t("mobile.widget.custom.settings.sizesTitle") }} />
+      <Stack.Screen name="widget-rename" options={{ title: t("mobile.widget.custom.settings.renameTitle") }} />
+      <Stack.Screen name="widget-template" options={{ title: t("mobile.widget.custom.settings.templates") }} />
       <Stack.Screen name="haptics" options={{ title: t("mobile.settings.feedback.haptics") }} />
       <Stack.Screen name="notifications" options={{ title: t("mobile.settings.notifications.title") }} />
       <Stack.Screen name="notification-exception" options={{ title: t("mobile.settings.notifications.title") }} />

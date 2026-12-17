@@ -133,6 +133,7 @@ export const messages = {
   "error.provider.modelIdDuplicate": "У двух моделей одинаковый ID.",
   "error.provider.contextWindowInvalid": "Контекстное окно модели должно быть целым числом токенов от {min} до {max}.",
   "error.provider.maxOutputInvalid": "Максимальный вывод модели должен быть целым числом токенов от {min} до {max}.",
+  "error.provider.maxOutputAboveWindow": "Максимальный вывод модели должен быть меньше её контекстного окна.",
   "error.provider.reasoningEffortsInvalid": "Уровни усилий модели недопустимы.",
   "error.provider.inputsInvalid": "Типы входных данных модели недопустимы.",
   "error.provider.headersTooMany": "Слишком много заголовков.",

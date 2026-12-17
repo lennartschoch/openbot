@@ -308,7 +308,14 @@ function providersAdmin(store: ProviderAccountStore, agents: AgentService): Team
         startKeyProviderCli: () => Effect.succeed(false),
       },
       runtimeDownloads: { download: unused, cancel: unused },
-      customProviders: { list: notUsed, save: unused, peerUpdate: unused, peerHarnessUpdate: unused, remove: unused },
+      customProviders: {
+        list: notUsed,
+        save: unused,
+        peerUpdate: unused,
+        peerHarnessUpdate: unused,
+        peerModelSettingsUpdate: unused,
+        remove: unused,
+      },
       pasteSignIn: false,
     },
   };

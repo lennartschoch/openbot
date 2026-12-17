@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { CUSTOM_WIDGET_EVENT_ITEM_TYPE_PREFIX } from "@openbot/contracts/custom-widgets";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
   AGENT_HANDOFF_ITEM_TYPE_PREFIX,
@@ -6,6 +7,7 @@ import {
   type AgentAccessLevel,
   agentAccessRank,
   CHANNEL_RESUME_ITEM_TYPE,
+  CHANNEL_TASK_RETRY_CAPABILITY,
   type ConversationMessage,
   type ConversationMessageSender,
   type ConversationPageAnchor,
@@ -44,6 +46,7 @@ import {
   supportsTeamSemanticTags,
   TEAM_AGENT_CREATE_MODEL_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
+import { CUSTOM_WIDGETS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-widgets-v1";
 import { DASHBOARD_PAGES_CAPABILITY } from "@openbot/contracts/team-protocol/dashboard-pages-v1";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
 import { PROVIDER_MANY_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-many-accounts-v1";
@@ -206,6 +209,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
   excludeSettingLinks?: boolean;
   excludeAgentHandoffs?: boolean;
   excludeDashboardPageEvents?: boolean;
+  excludeCustomWidgetEvents?: boolean;
 } {
   return {
     excludeRoutineEvents: !capabilities.has("routine-event-markers"),
@@ -215,6 +219,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
     excludeSettingLinks: !capabilities.has(SETTING_LINK_MARKERS_CAPABILITY),
     excludeAgentHandoffs: !capabilities.has(AGENT_HANDOFF_CAPABILITY),
     excludeDashboardPageEvents: !capabilities.has(DASHBOARD_PAGES_CAPABILITY),
+    excludeCustomWidgetEvents: !capabilities.has(CUSTOM_WIDGETS_CAPABILITY),
   };
 }
 
@@ -232,6 +237,7 @@ export function markerSupported(itemType: string | undefined, capabilities: Read
   if (itemType?.startsWith(SETTING_LINK_ITEM_TYPE_PREFIX)) return capabilities.has(SETTING_LINK_MARKERS_CAPABILITY);
   if (itemType?.startsWith(AGENT_HANDOFF_ITEM_TYPE_PREFIX)) return capabilities.has(AGENT_HANDOFF_CAPABILITY);
   if (itemType?.startsWith(DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX)) return capabilities.has(DASHBOARD_PAGES_CAPABILITY);
+  if (itemType?.startsWith(CUSTOM_WIDGET_EVENT_ITEM_TYPE_PREFIX)) return capabilities.has(CUSTOM_WIDGETS_CAPABILITY);
   return true;
 }
 
@@ -334,6 +340,7 @@ export async function readJson(request: IncomingMessage): Promise<DynamicRecord>
         channelIsolation: capabilities.has(CHANNEL_ISOLATION_CAPABILITY),
         channelPicture: capabilities.has(CHANNEL_PICTURE_CAPABILITY),
         channelBrowser: capabilities.has(CHANNEL_BROWSER_CAPABILITY),
+        channelTaskRetry: capabilities.has(CHANNEL_TASK_RETRY_CAPABILITY),
         providerManyAccounts: capabilities.has(PROVIDER_MANY_ACCOUNTS_CAPABILITY),
         providerManyAccountsV2: capabilities.has(PROVIDER_MANY_ACCOUNTS_V2_CAPABILITY),
       });

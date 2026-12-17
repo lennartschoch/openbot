@@ -1,5 +1,6 @@
 import { AGENT_HANDOFF_ITEM_TYPE_PREFIX } from "./agent-handoff";
 import { CHAT_VISUAL_ITEM_TYPE_PREFIX } from "./chat-visual";
+import { CUSTOM_WIDGET_EVENT_ITEM_TYPE_PREFIX } from "./custom-widgets";
 import { GOOGLE_APPS_STOP_ITEM_TYPE_PREFIX } from "./google-apps-stop-events";
 import { AGENT_INSTRUCTIONS_CHANGE_ITEM_TYPE } from "./ipc-agent-instructions";
 import {
@@ -49,6 +50,7 @@ export const READ_EXCLUDED_ITEM_TYPE_PREFIXES = [
   AGENT_HANDOFF_ITEM_TYPE_PREFIX,
   GOOGLE_APPS_STOP_ITEM_TYPE_PREFIX,
   DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX,
+  CUSTOM_WIDGET_EVENT_ITEM_TYPE_PREFIX,
   MODEL_SWITCH_ITEM_TYPE_PREFIX,
   SIGN_IN_FAILURE_ITEM_TYPE_PREFIX,
 ] as const;
