@@ -1,3 +1,4 @@
+import { MCP_SIGN_IN_RETURN_CLIENTS } from "@openbot/contracts/mcp-sign-in-return";
 import { PROVIDER_ACCOUNT_RELAYS } from "@openbot/contracts/team-protocol/provider-account-relays";
 import {
   PROVIDER_SIGN_IN_RELAY_V2_CAPABILITY,
@@ -9,6 +10,10 @@ import {
   SIGN_IN_RELAY_DEEP_LINK_ROUTES,
 } from "@openbot/contracts/team-protocol/sign-in-relay-deep-link-v1";
 import {
+  SIGN_IN_RELAY_RETURN_CAPABILITY,
+  SIGN_IN_RELAY_RETURN_ROUTES,
+} from "@openbot/contracts/team-protocol/sign-in-relay-return-v1";
+import {
   SIGN_IN_RELAY_CAPABILITY,
   SIGN_IN_RELAY_PROVIDERS,
   SIGN_IN_RELAY_ROUTES,
@@ -17,7 +22,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { devinSignInPageRelayed } from "../../backend/acp-sign-in";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { MCP_OAUTH_REDIRECT_URL } from "../deep-link-router";
-import { parseTestMcpServer } from "../ipc/mcp-inputs";
+import { parseMcpServerConfigInput } from "../ipc/mcp-inputs";
 import type {
   TeamApiMcpServerOwners,
   TeamApiMcpServers,
@@ -33,6 +38,7 @@ import { requireRoomForAccount } from "./route-provider-accounts";
 const ROUTES: ReadonlySet<string> = new Set([
   ...Object.values(SIGN_IN_RELAY_ROUTES),
   ...Object.values(SIGN_IN_RELAY_DEEP_LINK_ROUTES),
+  ...Object.values(SIGN_IN_RELAY_RETURN_ROUTES),
 ]);
 
 export async function routeSignInRelay(
@@ -67,14 +73,17 @@ export async function routeSignInRelay(
   }
   if (method !== "POST" || !ROUTES.has(url.pathname)) return "unmatched";
   const deepLink = url.pathname === SIGN_IN_RELAY_DEEP_LINK_ROUTES.mcpStart;
+  const hostedReturn = url.pathname === SIGN_IN_RELAY_RETURN_ROUTES.mcpStart;
   if (
     !relay ||
     !capabilities.has(SIGN_IN_RELAY_CAPABILITY) ||
-    (deepLink && !capabilities.has(SIGN_IN_RELAY_DEEP_LINK_CAPABILITY))
+    (deepLink && !capabilities.has(SIGN_IN_RELAY_DEEP_LINK_CAPABILITY)) ||
+    (hostedReturn && !capabilities.has(SIGN_IN_RELAY_RETURN_CAPABILITY))
   )
     throw new HttpError(400, sourceText("error.team.signInRelayUnsupported"));
   const memberRoute =
     deepLink ||
+    hostedReturn ||
     url.pathname === SIGN_IN_RELAY_ROUTES.mcpStart ||
     url.pathname === SIGN_IN_RELAY_ROUTES.status ||
     url.pathname === SIGN_IN_RELAY_ROUTES.complete ||
@@ -83,9 +92,16 @@ export async function routeSignInRelay(
   const access = memberRoute ? requireMcpAccess(member, capabilities, owners) : null;
   const body = await readJson(request);
   switch (url.pathname) {
+    case SIGN_IN_RELAY_RETURN_ROUTES.mcpStart: {
+      const input = parseMcpServerConfigInput(body);
+      const client = MCP_SIGN_IN_RETURN_CLIENTS.find((candidate) => candidate === stringField(body, "client"));
+      if (!client) throw new HttpError(400, sourceText("error.team.signInRelayUnsupported"));
+      requireOwnMcpAddress(access, mcpServers?.listMcpServers() ?? [], input.config.url);
+      return json(200, await runCauseEffect(relay.startMcpReturn(member.id, input, client)));
+    }
     case SIGN_IN_RELAY_DEEP_LINK_ROUTES.mcpStart:
     case SIGN_IN_RELAY_ROUTES.mcpStart: {
-      const input = parseTestMcpServer(body);
+      const input = parseMcpServerConfigInput(body);
       requireOwnMcpAddress(access, mcpServers?.listMcpServers() ?? [], input.config.url);
       return json(
         200,

@@ -1,5 +1,6 @@
 import type { MobilePlatformLogoVariant } from "@openbot/brand";
 import {
+  type AppBehaviorPreferenceChange,
   type ApprovalAutomationPreference,
   agentAutoApprovalEnabled,
   type DynamicIslandGeometry,
@@ -11,9 +12,10 @@ import {
   type SetServerUrlPreferenceInput,
 } from "@openbot/contracts/ipc";
 import type { MarketplaceListingLink } from "@openbot/contracts/marketplace-links";
+import type { McpInstallRequest, McpInstallServer } from "@openbot/contracts/mcp-install-links";
 import type { AppTextKey } from "@openbot/i18n";
 import { DEFAULT_GENERAL_SETTINGS, type GeneralSettingsValue } from "@openbot/ui/features/settings/app-settings";
-import type { MobileInstallRequest } from "@openbot/ui/features/settings/SettingsMobileConnectTab";
+import type { MobileInstallRequest } from "@openbot/ui/features/settings/MobileConnectDialogs";
 import { currentText } from "@openbot/ui/text";
 import { createEffect, createSignal, flush, onSettled } from "solid-js";
 import { isActionSoundEnabled, readActionSoundTheme, setActionSoundChoice } from "../../action-sounds";
@@ -35,7 +37,7 @@ import { useSetup } from "../onboarding/onboarding-context";
 import { mcpSignInRecord } from "../servers/mcp-servers";
 import { desktopMarketplaceCalls } from "./marketplace-calls";
 import { settingsPort } from "./settings-port";
-import { isOpenSettingsShortcut } from "./settings-shortcut";
+import { createSettingsShortcut } from "./settings-shortcut";
 import type { SettingsTab } from "./settings-tabs";
 
 interface AppSettingRowRequest {
@@ -56,6 +58,7 @@ function islandSettings(preference: DynamicIslandPreference) {
     macBookNotchHeightPercent: preference.heightPercent,
     macBookNotchServers: preference.serverVisibility,
     macBookNotchNewServers: preference.newServersVisible,
+    macBookNotchPositions: preference.positions,
   } satisfies Partial<GeneralSettingsValue>;
 }
 
@@ -83,6 +86,21 @@ function showSaveFailure(error: unknown): void {
   });
 }
 
+type AppBehaviorSetting = Exclude<keyof AppBehaviorPreferenceChange, "keepAwakeOfferAnswered">;
+
+async function trackAppUpdated(fromVersion: string, toVersion: string): Promise<void> {
+  const analytics = desktopAnalytics.scope();
+  const automatic = await settingsPort()
+    .update.getStatus()
+    .then((status) => status.installedAutomatically === true)
+    .catch(() => false);
+  analytics.track("app_updated", {
+    from_version: fromVersion,
+    to_version: toVersion,
+    trigger: automatic ? "automatic" : "user",
+  });
+}
+
 const Settings = createSimpleContext({
   name: "Settings",
   init: () => {
@@ -92,27 +110,39 @@ const Settings = createSimpleContext({
     const { setupState } = useSetup();
 
     const [analyticsPreferenceLoaded, setAnalyticsPreferenceLoaded] = createSignal<boolean | null>(null);
+    const [telemetryOffChange, setTelemetryOffChange] = createSignal<boolean | null>(null);
+    const telemetryOff = () => telemetryOffChange() ?? appInfo()?.telemetryOff === true;
     const [preferencesLoad, setPreferencesLoad] = createSignal<"loading" | "loaded" | "failed">("loading");
     const [skillsMarketplaceOpen, setSkillsMarketplaceOpen] = createSignal(false);
     const [builtInDisplayGeometry, setBuiltInDisplayGeometry] = createSignal<DynamicIslandGeometry | undefined>();
     const [pendingPluginSlug, setPendingPluginSlug] = createSignal<string | null>(null);
     const [pendingPluginConnect, setPendingPluginConnect] = createSignal(false);
     const [pendingMcpSignIn, setPendingMcpSignIn] = createSignal<string | null>(null);
-    const [mcpSignIns, setMcpSignIns] = createSignal<{
+    const [mcpSignIns, storeMcpSignIns] = createSignal<{
       serverId: string;
       states: Readonly<Record<string, McpSignInState>>;
     } | null>(null);
+    let mcpSignInsRead = 0;
+    function setMcpSignIns(signIns: { serverId: string; states: Readonly<Record<string, McpSignInState>> }): void {
+      mcpSignInsRead += 1;
+      storeMcpSignIns(signIns);
+    }
     function refreshMcpSignIns(serverId: string | undefined): void {
-      if (!serverId || mcpSignIns()?.serverId !== serverId) return;
+      if (!serverId) return;
+      const read = ++mcpSignInsRead;
       void desktopMarketplaceCalls()
         .mcp.listMcpSignIns(serverId)
         .then(mcpSignInRecord, () => null)
         .then((states) => {
-          if (states && mcpSignIns()?.serverId === serverId) setMcpSignIns({ serverId, states });
+          if (read !== mcpSignInsRead) return;
+          const known = mcpSignIns();
+          storeMcpSignIns({ serverId, states: states ?? (known?.serverId === serverId ? known.states : {}) });
         });
     }
     const [pendingMarketplaceListing, setPendingMarketplaceListing] = createSignal<MarketplaceListingLink | null>(null);
     const [pendingAgentTemplateId, setPendingAgentTemplateId] = createSignal<string | null>(null);
+    const [pendingMcpInstallRequest, setPendingMcpInstallRequest] = createSignal<McpInstallRequest | null>(null);
+    const [pendingMcpInstallServer, setPendingMcpInstallServer] = createSignal<McpInstallServer | null>(null);
     const [appSettingsOpen, setAppSettingsOpen] = createSignal(false);
     const [appSettingsOpenRequest, setAppSettingsOpenRequest] = createSignal(0);
     const [appSettingsTab, setAppSettingsTab] = createSignal<SettingsTab | undefined>();
@@ -149,13 +179,9 @@ const Settings = createSimpleContext({
       },
       { equals: samePlainValue },
     );
-    const sendShortcutMode = useSendShortcutMode();
-    createEffect(
-      () => sendShortcutMode(),
-      (mode) => {
-        setGeneralSettings((current) => (current.sendShortcut === mode ? current : { ...current, sendShortcut: mode }));
-      },
-    );
+    createEffect(useSendShortcutMode(), (sendShortcut) => {
+      setGeneralSettings((settings) => ({ ...settings, sendShortcut }));
+    });
     const showAgentSteps = useShowAgentSteps();
     createEffect(
       () => showAgentSteps(),
@@ -191,14 +217,9 @@ const Settings = createSimpleContext({
     let busyMessageModeChanged = false;
     let agentDefaultsChanged = false;
     let agentMemoryLimitChanged = false;
-    let keepRemoteSessionsChanged = false;
+    let acceptInitialSessionPreference = true;
     let externalLinkTargetChanged = false;
-    let launchAtLoginChanged = false;
-    let keepRunningInBackgroundChanged = false;
-    let keepAwakeChanged = false;
-    let keepAwakeOnBatteryChanged = false;
-    let quitGuardChanged = false;
-    let useGpuChanged = false;
+    const appBehaviorChanged = new Set<AppBehaviorSetting>();
 
     createEffect(
       () => ({
@@ -219,7 +240,7 @@ const Settings = createSimpleContext({
           try {
             const previousVersion = window.localStorage.getItem(ANALYTICS_APP_VERSION_STORAGE_KEY);
             if (previousVersion && previousVersion !== info.version) {
-              desktopAnalytics.track("app_updated", { from_version: previousVersion, to_version: info.version });
+              void trackAppUpdated(previousVersion, info.version);
             }
             window.localStorage.setItem(ANALYTICS_APP_VERSION_STORAGE_KEY, info.version);
           } catch {}
@@ -235,6 +256,10 @@ const Settings = createSimpleContext({
 
     let dynamicIslandSaveCount = 0;
 
+    function setGeneralField<Key extends keyof GeneralSettingsValue>(key: Key, value: GeneralSettingsValue[Key]) {
+      setGeneralSettings((current) => ({ ...current, [key]: value }));
+    }
+
     function updateGeneralSettings(value: GeneralSettingsValue, options: { analyticsChosen?: boolean } = {}): void {
       const previous = generalSettings();
       function persistField<Key extends keyof GeneralSettingsValue, Response>(
@@ -243,11 +268,16 @@ const Settings = createSimpleContext({
         read: (response: Response) => GeneralSettingsValue[Key],
       ): void {
         void request
-          .then((response) => setGeneralSettings((current) => ({ ...current, [key]: read(response) })))
+          .then((response) => setGeneralField(key, read(response)))
           .catch((error: unknown) => {
-            setGeneralSettings((current) => ({ ...current, [key]: previous[key] }));
+            setGeneralField(key, previous[key]);
             showSaveFailure(error);
           });
+      }
+      function saveAppBehavior(key: AppBehaviorSetting, change: AppBehaviorPreferenceChange): void {
+        if (previous[key] === value[key]) return;
+        appBehaviorChanged.add(key);
+        persistField(key, settingsPort().setAppBehaviorPreference(change), (preference) => preference[key]);
       }
 
       setGeneralSettings(value);
@@ -255,9 +285,8 @@ const Settings = createSimpleContext({
         setTaskSound(value.taskSound);
         playSoundChoice(value.taskSound);
       }
-      if (previous.sendShortcut !== value.sendShortcut) {
-        setSendShortcutMode(value.sendShortcut);
-      }
+      const { sendShortcut, keepRemoteSessions } = value;
+      if (sendShortcut !== previous.sendShortcut) setSendShortcutMode(sendShortcut);
       if (previous.showAgentSteps !== value.showAgentSteps) {
         setShowAgentSteps(value.showAgentSteps);
       }
@@ -336,57 +365,15 @@ const Settings = createSimpleContext({
         if (previous.notificationPreview !== value.notificationPreview)
           persistField("notificationPreview", saved, (preference) => preference.messagePreview);
       }
-      if (value.launchAtLogin !== null && previous.launchAtLogin !== value.launchAtLogin) {
-        launchAtLoginChanged = true;
-        persistField(
-          "launchAtLogin",
-          settingsPort().setAppBehaviorPreference({ launchAtLogin: value.launchAtLogin }),
-          (preference) => preference.launchAtLogin,
-        );
-      }
-      if (
-        value.keepRunningInBackground !== null &&
-        previous.keepRunningInBackground !== value.keepRunningInBackground
-      ) {
-        keepRunningInBackgroundChanged = true;
-        persistField(
-          "keepRunningInBackground",
-          settingsPort().setAppBehaviorPreference({ keepRunningInBackground: value.keepRunningInBackground }),
-          (preference) => preference.keepRunningInBackground,
-        );
-      }
-      if (value.keepAwake !== null && previous.keepAwake !== value.keepAwake) {
-        keepAwakeChanged = true;
-        persistField(
-          "keepAwake",
-          settingsPort().setAppBehaviorPreference({ keepAwake: value.keepAwake }),
-          (preference) => preference.keepAwake,
-        );
-      }
-      if (value.keepAwakeOnBattery !== null && previous.keepAwakeOnBattery !== value.keepAwakeOnBattery) {
-        keepAwakeOnBatteryChanged = true;
-        persistField(
-          "keepAwakeOnBattery",
-          settingsPort().setAppBehaviorPreference({ keepAwakeOnBattery: value.keepAwakeOnBattery }),
-          (preference) => preference.keepAwakeOnBattery,
-        );
-      }
-      if (value.quitGuard !== null && previous.quitGuard !== value.quitGuard) {
-        quitGuardChanged = true;
-        persistField(
-          "quitGuard",
-          settingsPort().setAppBehaviorPreference({ quitGuard: value.quitGuard }),
-          (preference) => preference.quitGuard,
-        );
-      }
-      if (value.useGpu !== null && previous.useGpu !== value.useGpu) {
-        useGpuChanged = true;
-        persistField(
-          "useGpu",
-          settingsPort().setAppBehaviorPreference({ useGpu: value.useGpu }),
-          (preference) => preference.useGpu,
-        );
-      }
+      if (value.launchAtLogin !== null) saveAppBehavior("launchAtLogin", { launchAtLogin: value.launchAtLogin });
+      if (value.keepRunningInBackground !== null)
+        saveAppBehavior("keepRunningInBackground", { keepRunningInBackground: value.keepRunningInBackground });
+      if (value.showInDock !== null) saveAppBehavior("showInDock", { showInDock: value.showInDock });
+      if (value.keepAwake !== null) saveAppBehavior("keepAwake", { keepAwake: value.keepAwake });
+      if (value.keepAwakeOnBattery !== null)
+        saveAppBehavior("keepAwakeOnBattery", { keepAwakeOnBattery: value.keepAwakeOnBattery });
+      if (value.quitGuard !== null) saveAppBehavior("quitGuard", { quitGuard: value.quitGuard });
+      if (value.useGpu !== null) saveAppBehavior("useGpu", { useGpu: value.useGpu });
       if (!sameExternalLinkTarget(previous.externalLinkTarget, value.externalLinkTarget)) {
         externalLinkTargetChanged = true;
         persistField(
@@ -395,13 +382,10 @@ const Settings = createSimpleContext({
           (preference) => preference.target,
         );
       }
-      if (previous.keepRemoteSessions !== value.keepRemoteSessions) {
-        keepRemoteSessionsChanged = true;
-        persistField(
-          "keepRemoteSessions",
-          settingsPort().setRemoteSessionReusePreference({ keepBetweenRuns: value.keepRemoteSessions }),
-          (preference) => preference.keepBetweenRuns,
-        );
+      if (keepRemoteSessions !== previous.keepRemoteSessions) {
+        acceptInitialSessionPreference = false;
+        const saved = settingsPort().setRemoteSessionReusePreference({ keepBetweenRuns: keepRemoteSessions });
+        persistField("keepRemoteSessions", saved, ({ keepBetweenRuns }) => keepBetweenRuns);
       }
       if (
         previous.macBookNotch !== value.macBookNotch ||
@@ -411,7 +395,8 @@ const Settings = createSimpleContext({
         previous.macBookNotchWidthPercent !== value.macBookNotchWidthPercent ||
         previous.macBookNotchHeightPercent !== value.macBookNotchHeightPercent ||
         previous.macBookNotchServers !== value.macBookNotchServers ||
-        previous.macBookNotchNewServers !== value.macBookNotchNewServers
+        previous.macBookNotchNewServers !== value.macBookNotchNewServers ||
+        !samePlainValue(previous.macBookNotchPositions, value.macBookNotchPositions)
       ) {
         const save = ++dynamicIslandSaveCount;
         void settingsPort()
@@ -424,6 +409,7 @@ const Settings = createSimpleContext({
             heightPercent: value.macBookNotchHeightPercent,
             serverVisibility: value.macBookNotchServers,
             newServersVisible: value.macBookNotchNewServers,
+            positions: value.macBookNotchPositions,
           })
           .then((preference) => {
             if (save !== dynamicIslandSaveCount) return;
@@ -445,6 +431,7 @@ const Settings = createSimpleContext({
               macBookNotchHeightPercent: previous.macBookNotchHeightPercent,
               macBookNotchServers: previous.macBookNotchServers,
               macBookNotchNewServers: previous.macBookNotchNewServers,
+              macBookNotchPositions: previous.macBookNotchPositions,
             }));
           });
       }
@@ -473,6 +460,8 @@ const Settings = createSimpleContext({
       setAppSettingsOpenRequest((count) => count + 1);
     }
 
+    createSettingsShortcut(openAppSettings);
+
     function openNotificationLevels(serverId?: string, trigger?: HTMLElement | null): void {
       if (serverId) setNotificationFocusRequest({ serverId, nonce: ++notificationFocusNonce });
       setAppSettingsTab(undefined);
@@ -480,11 +469,17 @@ const Settings = createSimpleContext({
       openAppSettings(trigger, "notifications");
     }
 
-    function openAppSettingRow(tab: SettingsTab, anchor: AppTextKey, trigger?: HTMLElement | null): void {
+    function openMarketplaceApp(request: { appId: string; connect: boolean }): void {
+      setPendingPluginConnect(request.connect);
+      setPendingPluginSlug(request.appId);
+      setSkillsMarketplaceOpen(true);
+    }
+
+    function openAppSettingRow(tab: SettingsTab, anchor: AppTextKey): void {
       setAppSettingRowRequest({ tab, anchor, nonce: ++appSettingRowNonce });
       setAppSettingsTab(undefined);
       flush();
-      openAppSettings(trigger, tab);
+      openAppSettings(undefined, tab);
     }
 
     function openHostedServerDelete(serverId: string, trigger?: HTMLElement | null): void {
@@ -501,13 +496,27 @@ const Settings = createSimpleContext({
       setMobileInstallRequest(null);
     }
 
+    function applyTelemetryOff(off: boolean): void {
+      setTelemetryOffChange(off);
+      if (off) {
+        desktopAnalytics.setTelemetryOff(true, null);
+        return;
+      }
+      void settingsPort()
+        .getAppInfo()
+        .then((info) => {
+          if (telemetryOff()) return;
+          desktopAnalytics.setTelemetryOff(false, info.analyticsInstallId ?? null);
+        })
+        .catch(() => undefined);
+    }
+
+    async function setTelemetryOff(off: boolean): Promise<void> {
+      const preference = await settingsPort().setTelemetryPreference({ off });
+      if (telemetryOffChange() !== preference.off) applyTelemetryOff(preference.off);
+    }
+
     onSettled(() => {
-      const handleSettingsShortcut = (event: KeyboardEvent) => {
-        if (!isOpenSettingsShortcut(event)) return;
-        event.preventDefault();
-        openAppSettings(event.target instanceof HTMLElement ? event.target : null);
-      };
-      window.addEventListener("keydown", handleSettingsShortcut);
       const unsubscribe = settingsPort().onOpenSettings(() => openAppSettings());
       const unsubscribeUpdateSettings = settingsPort().onOpenUpdateSettings(() =>
         openAppSettings(undefined, "updates"),
@@ -517,6 +526,7 @@ const Settings = createSimpleContext({
         setAnalyticsPreferenceLoaded(enabled);
         setGeneralSettings((current) => ({ ...current, productAnalytics: enabled }));
       });
+      const unsubscribeTelemetry = settingsPort().onTelemetryPreference(({ off }) => applyTelemetryOff(off));
       const unsubscribeMemoryLimit = settingsPort().onAgentMemoryLimitPreference(({ limit }) => {
         agentMemoryLimitChanged = true;
         setGeneralSettings((current) => ({ ...current, agentMemoryLimit: limit }));
@@ -582,12 +592,12 @@ const Settings = createSimpleContext({
         });
       });
       return () => {
-        window.removeEventListener("keydown", handleSettingsShortcut);
         unsubscribeLinkFallback();
         unsubscribe();
         unsubscribeUpdateSettings();
         unsubscribeApprovals();
         unsubscribeAnalytics();
+        unsubscribeTelemetry();
         unsubscribeMemoryLimit();
         unsubscribeUpdates();
         unsubscribeIsland();
@@ -650,16 +660,17 @@ const Settings = createSimpleContext({
           .then((preference) => {
             setGeneralSettings((current) => ({
               ...current,
-              launchAtLogin: launchAtLoginChanged ? current.launchAtLogin : preference.launchAtLogin,
-              keepRunningInBackground: keepRunningInBackgroundChanged
+              launchAtLogin: appBehaviorChanged.has("launchAtLogin") ? current.launchAtLogin : preference.launchAtLogin,
+              keepRunningInBackground: appBehaviorChanged.has("keepRunningInBackground")
                 ? current.keepRunningInBackground
                 : preference.keepRunningInBackground,
-              keepAwake: keepAwakeChanged ? current.keepAwake : preference.keepAwake,
-              keepAwakeOnBattery: keepAwakeOnBatteryChanged
+              showInDock: appBehaviorChanged.has("showInDock") ? current.showInDock : preference.showInDock,
+              keepAwake: appBehaviorChanged.has("keepAwake") ? current.keepAwake : preference.keepAwake,
+              keepAwakeOnBattery: appBehaviorChanged.has("keepAwakeOnBattery")
                 ? current.keepAwakeOnBattery
                 : preference.keepAwakeOnBattery,
-              quitGuard: quitGuardChanged ? current.quitGuard : preference.quitGuard,
-              useGpu: useGpuChanged ? current.useGpu : preference.useGpu,
+              quitGuard: appBehaviorChanged.has("quitGuard") ? current.quitGuard : preference.quitGuard,
+              useGpu: appBehaviorChanged.has("useGpu") ? current.useGpu : preference.useGpu,
               useGpuAtStart: preference.useGpuAtStart,
             }));
           }),
@@ -672,8 +683,8 @@ const Settings = createSimpleContext({
         settingsPort()
           .getRemoteSessionReusePreference()
           .then((preference) => {
-            if (keepRemoteSessionsChanged) return;
-            setGeneralSettings((current) => ({ ...current, keepRemoteSessions: preference.keepBetweenRuns }));
+            if (!acceptInitialSessionPreference) return;
+            setGeneralField("keepRemoteSessions", preference.keepBetweenRuns);
           }),
         settingsPort()
           .notifications.getPreference()
@@ -706,18 +717,37 @@ const Settings = createSimpleContext({
         .getApprovalAutomation()
         .then(setApprovalAutomation)
         .catch(() => undefined);
-      if (platform.secondaryWindow) return;
-      void settingsPort()
-        .dynamicIsland.getBuiltInDisplayGeometry()
-        .then((geometry) => setBuiltInDisplayGeometry(geometry))
-        .catch(() => undefined);
     });
+
+    createEffect(
+      () => appSettingsOpen() && !platform.secondaryWindow,
+      (load) => {
+        if (!load) return;
+        void settingsPort()
+          .dynamicIsland.getBuiltInDisplayGeometry()
+          .then((geometry) => setBuiltInDisplayGeometry(geometry))
+          .catch(() => undefined);
+      },
+    );
+
+    async function turnOnKeepAwake(): Promise<boolean> {
+      appBehaviorChanged.add("keepAwake");
+      try {
+        const preference = await settingsPort().setAppBehaviorPreference({ keepAwake: true });
+        setGeneralField("keepAwake", preference.keepAwake);
+        return preference.keepAwake === true;
+      } catch (error) {
+        showSaveFailure(error);
+        return false;
+      }
+    }
 
     const sendTestNotification = () => settingsPort().notifications.test();
     const openNotificationSettings = () => settingsPort().notifications.openSettings();
 
     return {
-      analyticsPreferenceLoaded,
+      telemetryOff,
+      setTelemetryOff,
       preferencesLoadFailed: () => preferencesLoad() === "failed",
       reloadPreferences: loadPreferences,
       generalSettings,
@@ -725,6 +755,7 @@ const Settings = createSimpleContext({
       saveServerUrl,
       builtInDisplayGeometry,
       updateGeneralSettings,
+      turnOnKeepAwake,
       sendTestNotification,
       openNotificationSettings,
       agentAutoApproves,
@@ -738,6 +769,7 @@ const Settings = createSimpleContext({
       openNotificationLevels,
       appSettingRowRequest,
       openAppSettingRow,
+      openMarketplaceApp,
       hostedServerDeleteRequest,
       openHostedServerDelete,
       mobileInstallRequest,
@@ -758,6 +790,10 @@ const Settings = createSimpleContext({
       setPendingMarketplaceListing,
       pendingAgentTemplateId,
       setPendingAgentTemplateId,
+      pendingMcpInstallRequest,
+      setPendingMcpInstallRequest,
+      pendingMcpInstallServer,
+      setPendingMcpInstallServer,
     };
   },
 });

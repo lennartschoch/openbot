@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { z } from "zod";
+import { argument as option } from "../script-arguments";
 import { hostingCopy, MACHINE_HOSTING } from "./pool-machine";
 
 const logger = createOpenBotLogger("pool-move-e2e");
@@ -16,6 +17,7 @@ const API = "https://openbot-auth-api-test.internal9671.workers.dev";
 const USER_ID = "stripe-e2e-boat";
 const DAY_MS = 24 * 60 * 60_000;
 const MOVE_IDLE_MS = 10 * 60_000;
+const MOVE_DOWNTIME_MS = 5 * 60_000;
 const ADDRESS_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/u;
 const VPS_PATTERN = /^\d{1,20}$/u;
 const MARKER = "/home/user/pool-move-e2e.txt";
@@ -58,11 +60,6 @@ function record(phase: string, step: string, pass: boolean, evidence: unknown) {
     report = z.object({ steps: z.array(z.any()) }).parse(JSON.parse(readFileSync(REPORT, "utf8")));
   } catch {}
   writeFileSync(REPORT, `${JSON.stringify({ steps: [...report.steps, steps.at(-1)] }, null, 2)}\n`);
-}
-
-function option(name: string): string | undefined {
-  const prefix = `--${name}=`;
-  return process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -244,7 +241,6 @@ async function start() {
   );
   record("start", "the paid Starter server runs on the VPS01 test machine", true, running);
   ssh(address, `runuser -u user -- sh -c 'printf %s ${state.marker} > ${MARKER}' && sha256sum ${MARKER} | cut -c1-64`);
-  record("start", "a marker file is in the home of the server", true, { file: MARKER });
   ssh(address, `bash -s seed ${state.marker}`, SECRETS_PROBE);
   const before = secrets(address);
   record(
@@ -260,8 +256,12 @@ async function start() {
   const seeded = userState(address);
   record(
     "start",
-    "the user runs an rclone FUSE mount that root cannot read, a program from an @reboot job, /tmp files and two caches",
-    fieldOf(seeded, "mount") === "fuse.rclone" &&
+    "the user runs an rclone FUSE mount that root cannot read, a program from an @reboot job, a lingering systemd user service started by hand with Restart=always, an enabled user timer, /tmp files, two caches, and a program that changes files next to 1.5 GB of data",
+    fieldOf(seeded, "linger") === "yes" &&
+      fieldOf(seeded, "user-service") === "active" &&
+      fieldOf(seeded, "user-timer") === "active" &&
+      fieldOf(seeded, "unit-starts") === "1" &&
+      fieldOf(seeded, "mount") === "fuse.rclone" &&
       fieldOf(seeded, "remote") === state.marker &&
       fieldOf(seeded, "root-reads") === "no" &&
       fieldOf(seeded, "tmp") === state.marker &&
@@ -269,7 +269,9 @@ async function start() {
       fieldOf(seeded, "cache-kept") === state.marker &&
       fieldOf(seeded, "cache-dropped") === "present" &&
       fieldOf(seeded, "crontab") === "1" &&
-      Number(fieldOf(seeded, "loop")) >= 1,
+      Number(fieldOf(seeded, "loop")) >= 1 &&
+      fieldOf(seeded, "live-fixed") === "same" &&
+      fieldOf(seeded, "live-changing") === "running",
     seeded,
   );
   const checked = checkWithLocalMount(address);
@@ -395,7 +397,6 @@ async function upgrade() {
     `UPDATE hosted_servers SET last_active_at = ${Date.now() - MOVE_IDLE_MS} WHERE server_id = ${quote(state.serverId)}`,
     z.unknown(),
   );
-  record("upgrade", "the server has no use for 10 minutes, so sync may move it", true, { idleMs: MOVE_IDLE_MS });
 }
 
 async function verify() {
@@ -513,9 +514,42 @@ async function verify() {
     fieldOf(userAfter, "cache-kept") === state.marker && fieldOf(userAfter, "cache-dropped") === "absent",
     { kept: fieldOf(userAfter, "cache-kept"), dropped: fieldOf(userAfter, "cache-dropped") },
   );
+  record("verify", "the 1.5 GB of data moved byte for byte", fieldOf(userAfter, "live-fixed") === "same", {
+    fixed: fieldOf(userAfter, "live-fixed"),
+  });
+  const lastWrite = Number(fieldOf(userAfter, "live-last-write")) * 1000;
+  const started =
+    Number(ssh(address, 'date -d "$(systemctl show openbot.service --property=ActiveEnterTimestamp --value)" +%s')) *
+    1000;
+  record(
+    "verify",
+    "the files that a program made, replaced and removed until the server stopped are the same on the new machine",
+    /^same \d+$/u.test(fieldOf(userAfter, "live-changing")),
+    { changing: fieldOf(userAfter, "live-changing") },
+  );
+  record(
+    "verify",
+    "the server was offline for less than 5 minutes",
+    started > lastWrite && started - lastWrite < MOVE_DOWNTIME_MS,
+    { offlineSeconds: Math.round((started - lastWrite) / 1000) },
+  );
   record("verify", "the crontab with the @reboot line moved", fieldOf(userAfter, "crontab") === "1", {
     crontab: fieldOf(userAfter, "crontab"),
   });
+  record(
+    "verify",
+    "linger moved, and the user service started by hand and the user timer run again on the new machine",
+    fieldOf(userAfter, "linger") === "yes" &&
+      fieldOf(userAfter, "user-service") === "active" &&
+      fieldOf(userAfter, "user-timer") === "active" &&
+      fieldOf(userAfter, "unit-starts") === "2",
+    {
+      linger: fieldOf(userAfter, "linger"),
+      service: fieldOf(userAfter, "user-service"),
+      timer: fieldOf(userAfter, "user-timer"),
+      starts: fieldOf(userAfter, "unit-starts"),
+    },
+  );
   const report = new Map(
     fieldOf(userAfter, "report")
       .split(";")
@@ -529,7 +563,7 @@ async function verify() {
   const [crontabBefore, crontabAfter] = report.get("crontab") ?? [];
   record(
     "verify",
-    "the move report counts the same files outside /tmp in the archive and on the new machine, each /tmp entry, the same crontab and each @reboot job started",
+    "the move report counts the same files outside /tmp in the archive and on the new machine, each /tmp entry, the same crontab, each @reboot job and each systemd user unit started",
     expected !== undefined &&
       Number(expected) > 0 &&
       extracted === expected &&
@@ -538,7 +572,8 @@ async function verify() {
       crontabBefore !== undefined &&
       /^[0-9a-f]{64}$/u.test(crontabBefore) &&
       crontabAfter === crontabBefore &&
-      (report.get("reboot_jobs") ?? []).join(" ") === "1 0",
+      (report.get("reboot_jobs") ?? []).join(" ") === "1 0" &&
+      (report.get("user_units") ?? []).join(" ") === "2 0",
     Object.fromEntries(report),
   );
 }

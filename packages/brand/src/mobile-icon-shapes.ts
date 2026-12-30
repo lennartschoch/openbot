@@ -37,6 +37,7 @@ export const mobileIconShapes = {
   ArrowUpDown: [path("M6.5 17.5v-15l-4 4M13.5 2.5v15l4-4")],
   ArrowUpToLine: [path("M3 2.5h14M10 18V6m-5 5 5-5 5 5")],
   AudioWaveform: [path("M1.5 10h2l2-7 2.75 14.5 3.5-15L14.5 17l2-7h2")],
+  Bluetooth: [path("M7 7l10 10-5 5V2l5 5L7 17")],
   BellRing: [
     path("M5 8.25a5 5 0 0 1 10 0c0 3.25 2 4.25 2 5.5 0 .75-.5 1-1.5 1h-11c-1 0-1.5-.25-1.5-1 0-1.25 2-2.25 2-5.5Z"),
     path("M8 17.25a3 3 0 0 0 4 0M1.75 7A9 9 0 0 1 4 2.5M16 2.5A9 9 0 0 1 18.25 7"),
@@ -230,10 +231,6 @@ export const mobileIconShapes = {
   ],
   Shield: [shield],
   ShieldAlert: [shield, path("M10 6.5V10m0 3v.1")],
-  SquareMenu: [
-    ["rect", { x: "2.25", y: "2.25", width: "15.5", height: "15.5", rx: "3.25" }],
-    path("M6 6.5h8M6 10h8m-8 3.5h8"),
-  ],
   SquareMousePointer: [
     path(
       "M17.75 8V5.5a3.25 3.25 0 0 0-3.25-3.25h-9A3.25 3.25 0 0 0 2.25 5.5v9a3.25 3.25 0 0 0 3.25 3.25H8M8.25 8.25l10 3.5-4.75 1.75-1.75 4.75Zm5.25 5.25 4.25 4.25",

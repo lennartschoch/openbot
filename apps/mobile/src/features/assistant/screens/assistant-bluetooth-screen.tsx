@@ -1,8 +1,5 @@
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import Bluetooth from "lucide-react-native/icons/bluetooth";
-import Check from "lucide-react-native/icons/check";
-import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import { useCallback, useEffect, useState } from "react";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import {
@@ -13,6 +10,7 @@ import {
 } from "@/features/settings/components/settings-content";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
+import { Bluetooth, Check, RefreshCw } from "@/shared/ui/icons";
 import {
   type BluetoothAudioDevice,
   hasBluetoothConnectPermission,

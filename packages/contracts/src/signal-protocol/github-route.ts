@@ -5,6 +5,7 @@ export const GITHUB_EVENTS_PATH = "/v1/github/events";
 export const GITHUB_ROUTE_TTL_SECONDS = 5 * 60;
 
 export const GITHUB_ROUTE_REPOSITORIES_LIMIT = 100;
+export const GITHUB_ROUTE_ACCOUNTS_LIMIT = 10;
 
 export const GITHUB_DELIVERY_BODY_BYTES_LIMIT = 512 * 1024;
 
@@ -28,14 +29,6 @@ export const GITHUB_REPOSITORY_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[
 export interface GitHubRouteRepository {
   id: number;
   installationId: number;
-}
-
-export interface GitHubRouteClaims {
-  aud: typeof GITHUB_ROUTE_AUDIENCE;
-  hid: string;
-  repositories: GitHubRouteRepository[];
-  iat: number;
-  exp: number;
 }
 
 export type GitHubDeliveryStatus = 202 | 400 | 404 | 503;

@@ -8,9 +8,11 @@ import type {
   ListEventActivityInput,
   ListEventRoutineRunsInput,
   ListEventRoutinesInput,
+  NotionWebhookVerificationState,
   SaveEventRoutineInput,
   SaveEventRoutineResult,
   SetWebhookSecretInput,
+  VerifyNotionWebhookInput,
   WebhookDomainSettings,
   WebhookSecret,
   WebhookTestResult,
@@ -32,11 +34,17 @@ export function hostEventsFailureMessage(failure: HostEventsFailure): string | n
 export interface HostEventsApi {
   getStatus(): Effect.Effect<EventStatus, HostEventsFailure>;
   listRoutines(input: ListEventRoutinesInput): Effect.Effect<EventRoutine[], HostEventsFailure>;
-  saveRoutine(input: SaveEventRoutineInput): Effect.Effect<SaveEventRoutineResult, HostEventsFailure>;
+  saveRoutine(
+    input: SaveEventRoutineInput,
+    options?: { legacyChat: boolean },
+  ): Effect.Effect<SaveEventRoutineResult, HostEventsFailure>;
   deleteRoutine(input: EventRoutineRef): Effect.Effect<void, HostEventsFailure>;
   testRoutine(input: EventRoutineRef): Effect.Effect<void, HostEventsFailure>;
   rotateSecret(input: EventRoutineRef): Effect.Effect<WebhookSecret, HostEventsFailure>;
   setSecret(input: SetWebhookSecretInput): Effect.Effect<void, HostEventsFailure>;
+  verifyNotionWebhook(
+    input: VerifyNotionWebhookInput,
+  ): Effect.Effect<NotionWebhookVerificationState, HostEventsFailure>;
   giveSecretToAgent(input: EventRoutineRef): Effect.Effect<AgentWebhookSecret, HostEventsFailure>;
   sendTestEvent(input: EventRoutineRef): Effect.Effect<WebhookTestResult, HostEventsFailure>;
   getWebhookDomain(): Effect.Effect<WebhookDomainSettings, HostEventsFailure>;

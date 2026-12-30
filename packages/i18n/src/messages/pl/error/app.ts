@@ -11,8 +11,10 @@ export const messages = {
   "error.app.remoteIdentityUnavailable": "Tożsamość zdalnego hosta jest niedostępna.",
   "error.app.iceServersMissing": "Remote Signal nie dostarczył jeszcze serwerów ICE.",
   "error.app.finishLocalTest": "Zakończ test lokalny przed przełączeniem ekranów.",
-  "error.app.serverUrlInvalid": "Adres URL usługi kont musi być adresem https:, lub adresem http: na tym komputerze.",
-  "error.app.serverUrlSignalInvalid": "Adres URL Signal musi być adresem wss: bez nazwy użytkownika i bez hasła.",
   "error.app.windowBlockedBySecuritySoftware":
     "Oprogramowanie zabezpieczające na tym komputerze prawdopodobnie zatrzymało okno OpenBot. W oprogramowaniu zabezpieczającym, na przykład Kaspersky, dodaj OpenBot.exe jako zaufaną aplikację. Następnie uruchom OpenBot ponownie.",
+  "error.app.fileWindowUnavailable":
+    "OpenBot nie może otworzyć okna plików, ponieważ ten pulpit Linux nie może wczytać jego obrazów. Zainstaluj lub napraw bubblewrap i zainstaluj portal pulpitu z wyborem plików, na przykład xdg-desktop-portal-gtk. Następnie uruchom OpenBot ponownie.",
+  "error.app.serverUrlInvalid": "Adres URL usługi kont musi być adresem https:, lub adresem http: na tym komputerze.",
+  "error.app.serverUrlSignalInvalid": "Adres URL Signal musi być adresem wss: bez nazwy użytkownika i bez hasła.",
 } as const satisfies PartialTranslation<typeof source>;

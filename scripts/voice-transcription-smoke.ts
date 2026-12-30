@@ -1,6 +1,5 @@
-import { execFileSync, fork } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { fork } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   AUTOMATIC_VOICE_LANGUAGE,
@@ -9,20 +8,11 @@ import {
   VOICE_MODELS,
   type VoiceLanguage,
 } from "@openbot/contracts/ipc";
+import { encodeVoiceServerWav } from "@openbot/contracts/voice-server";
 import { createOpenBotLogger } from "@openbot/logging";
 import { Effect } from "effect";
 import { VoiceApiKeyStore } from "../src/main/voice-api-key-store";
 import { openScribeSocket } from "../src/main/voice-cloud-stream";
-import {
-  BARK_PLUS_MODEL_DIRECTORY,
-  COHERE_TRANSCRIBE_MODEL_DIRECTORY,
-  PARAKEET_ULTRA_MODEL_DIRECTORY,
-  PARAKEET_UNIFIED_MODEL_DIRECTORY,
-  QWEN3_ASR_MODEL_DIRECTORY,
-  SENSE_VOICE_MODEL_DIRECTORY,
-  WHISPER_TURBO_MODEL_DIRECTORY,
-  ZIPFORMER_THAI_MODEL_DIRECTORY,
-} from "../src/main/voice-model-service";
 import { VoicePreferenceStore } from "../src/main/voice-preference-store";
 import type {
   VoiceTranscriptionFailure,
@@ -30,25 +20,21 @@ import type {
   VoiceTranscriptionResponse,
 } from "../src/main/voice-transcription-protocol";
 import { VoiceTranscriptionService } from "../src/main/voice-transcription-service";
+import {
+  bundleVoiceTranscriptionHost,
+  PCM_FROM_JSON,
+  spokenPcm,
+  VOICE_MODEL_DIRECTORIES,
+  VOICE_RESOURCES_ROOT,
+} from "./voice-model-support";
 
-const RESOURCES_ROOT = resolve(".openbot-build/voice");
 const OUTPUT = resolve(".openbot-build/voice-transcription-smoke");
-const HOST = resolve("src/main/voice-transcription-host.ts");
 const ELECTRON = resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron");
-const MODEL_DIRECTORIES: Record<LocalVoiceModelId, string> = {
-  "parakeet-tdt-0.6b-v3": join(RESOURCES_ROOT, "model"),
-  "parakeet-unified-en-0.6b": join(RESOURCES_ROOT, PARAKEET_UNIFIED_MODEL_DIRECTORY),
-  "bark-3.0-plus": join(RESOURCES_ROOT, BARK_PLUS_MODEL_DIRECTORY),
-  "whisper-turbo": join(RESOURCES_ROOT, WHISPER_TURBO_MODEL_DIRECTORY),
-  "cohere-transcribe-03-2026": join(RESOURCES_ROOT, COHERE_TRANSCRIBE_MODEL_DIRECTORY),
-  "parakeet-ultra": join(RESOURCES_ROOT, PARAKEET_ULTRA_MODEL_DIRECTORY),
-  "qwen3-asr-0.6b": join(RESOURCES_ROOT, QWEN3_ASR_MODEL_DIRECTORY),
-  "sense-voice-small": join(RESOURCES_ROOT, SENSE_VOICE_MODEL_DIRECTORY),
-  "zipformer-thai": join(RESOURCES_ROOT, ZIPFORMER_THAI_MODEL_DIRECTORY),
-};
-const NO_SPEECH_MODELS: readonly LocalVoiceModelId[] = ["whisper-turbo", "qwen3-asr-0.6b"];
+const NO_SPEECH_MODELS: readonly LocalVoiceModelId[] = ["whisper-turbo", "qwen3-asr-0.6b", "lomasub-open"];
+const THAI_ONLY_MODELS: readonly LocalVoiceModelId[] = ["zipformer-thai", "lomasub-open"];
+const CHARACTER_LANGUAGES: readonly VoiceLanguage[] = ["th"];
+const FIRST_WORD_CHARACTERS = 4;
 const MAXIMUM_WORD_ERROR_RATE = 0.15;
-const PCM_FROM_JSON = `data:text/javascript,process.prependListener("message",(m)=>{if(m&&typeof m==="object"&&Array.isArray(m.pcm))m.pcm=Uint8Array.from(m.pcm)});`;
 const FAILURES: readonly VoiceTranscriptionFailure[] = ["runtime-unavailable", "model-load-failed", "inference-failed"];
 
 const logger = createOpenBotLogger("voice-transcription-smoke");
@@ -119,6 +105,18 @@ const SAMPLES: readonly Sample[] = [
     language: "pl",
   },
   {
+    name: "thai settings",
+    text: "กรุณาเปิดการตั้งค่าแล้วเปิดโหมดมืด",
+    voice: "Kanya",
+    language: "th",
+  },
+  {
+    name: "thai report",
+    text: "ส่งรายงานนี้ให้ทุกคนในโครงการด้วยนะคะ",
+    voice: "Kanya",
+    language: "th",
+  },
+  {
     name: "briefing",
     text: BRIEFING.join(" "),
     spoken: BRIEFING.join(" [[slnc 700]] "),
@@ -128,10 +126,10 @@ const SAMPLES: readonly Sample[] = [
   },
 ];
 
-function spawnHost(): VoiceTranscriptionHostProcess {
-  const child = fork(HOST, [], {
+function spawnHost(hostPath: string): VoiceTranscriptionHostProcess {
+  const child = fork(hostPath, [], {
     execPath: ELECTRON,
-    execArgv: ["--import", PCM_FROM_JSON],
+    execArgv: ["--import", "tsx", "--import", PCM_FROM_JSON],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     serialization: "json",
     stdio: "inherit",
@@ -158,48 +156,11 @@ function responseFromJson(message: unknown): VoiceTranscriptionResponse {
     if (!failure) throw new Error("The host sent an unknown error.");
     return { id: message.id, error: failure };
   }
+  if ("probability" in message && typeof message.probability === "number")
+    return { id: message.id, probability: message.probability };
   if ("speech" in message && typeof message.speech === "boolean") return { id: message.id, speech: message.speech };
   if (!("text" in message) || typeof message.text !== "string") throw new Error("The host sent no text.");
   return { id: message.id, text: message.text };
-}
-
-async function spokenWav(text: string, voice: string, directory: string): Promise<Uint8Array> {
-  const path = join(directory, "sample.wav");
-  execFileSync("say", ["-v", voice, "-o", path, "--data-format=LEI16@16000", "--channels=1", text]);
-  const file = await readFile(path);
-  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  let offset = 12;
-  while (offset + 8 <= file.byteLength) {
-    const id = file.toString("ascii", offset, offset + 4);
-    const size = view.getUint32(offset + 4, true);
-    if (id === "data") return wav(file.subarray(offset + 8, offset + 8 + size));
-    offset += 8 + size + (size % 2);
-  }
-  throw new Error("`say` wrote a WAV file with no data chunk.");
-}
-
-function wav(pcm: Uint8Array): Uint8Array {
-  const header = new DataView(new ArrayBuffer(44));
-  const ascii = (offset: number, text: string) => {
-    for (let index = 0; index < text.length; index += 1) header.setUint8(offset + index, text.charCodeAt(index));
-  };
-  ascii(0, "RIFF");
-  header.setUint32(4, 36 + pcm.byteLength, true);
-  ascii(8, "WAVE");
-  ascii(12, "fmt ");
-  header.setUint32(16, 16, true);
-  header.setUint16(20, 1, true);
-  header.setUint16(22, 1, true);
-  header.setUint32(24, 16_000, true);
-  header.setUint32(28, 32_000, true);
-  header.setUint16(32, 2, true);
-  header.setUint16(34, 16, true);
-  ascii(36, "data");
-  header.setUint32(40, pcm.byteLength, true);
-  const file = new Uint8Array(44 + pcm.byteLength);
-  file.set(new Uint8Array(header.buffer), 0);
-  file.set(pcm, 44);
-  return file;
 }
 
 function noSpeechWav(sample: (index: number) => number): Uint8Array {
@@ -207,7 +168,7 @@ function noSpeechWav(sample: (index: number) => number): Uint8Array {
   const view = new DataView(pcm.buffer);
   for (let index = 0; index < pcm.byteLength / 2; index += 1)
     view.setInt16(index * 2, Math.round(Math.max(-1, Math.min(1, sample(index))) * 32_767), true);
-  return wav(pcm);
+  return encodeVoiceServerWav(pcm, 16_000);
 }
 
 function words(text: string): string[] {
@@ -218,9 +179,27 @@ function words(text: string): string[] {
     .filter(Boolean);
 }
 
-function wordErrorRate(expected: string, actual: string): number {
-  const reference = words(expected);
-  const hypothesis = words(actual);
+function units(text: string, language: VoiceLanguage): string[] {
+  if (!CHARACTER_LANGUAGES.includes(language)) return words(text);
+  return Array.from(text.replace(/[^\p{L}\p{M}\p{N}]/gu, ""));
+}
+
+function firstWord(text: string, language: VoiceLanguage): string {
+  const count = CHARACTER_LANGUAGES.includes(language) ? FIRST_WORD_CHARACTERS : 1;
+  return units(text, language).slice(0, count).join("");
+}
+
+function samplesFor(modelId: LocalVoiceModelId): readonly Sample[] {
+  if (THAI_ONLY_MODELS.includes(modelId)) return SAMPLES.filter((sample) => sample.language === "th");
+  const supportsLanguage = VOICE_MODELS.find((model) => model.id === modelId)?.supportsLanguage === true;
+  return SAMPLES.filter(
+    (sample) => sample.language !== "th" && (supportsLanguage || sample.language === AUTOMATIC_VOICE_LANGUAGE),
+  );
+}
+
+function errorRate(expected: string, actual: string, language: VoiceLanguage): number {
+  const reference = units(expected, language);
+  const hypothesis = units(actual, language);
   let previous = Array.from({ length: hypothesis.length + 1 }, (_, index) => index);
   for (let row = 1; row <= reference.length; row += 1) {
     const current = [row];
@@ -233,16 +212,38 @@ function wordErrorRate(expected: string, actual: string): number {
   return (previous[hypothesis.length] ?? 0) / reference.length;
 }
 
+async function checkSmartTurn(voice: VoiceTranscriptionService, directory: string) {
+  const spoken = await spokenPcm("Please open the settings and turn on dark mode.", "Samantha", directory);
+  const samples = new Int16Array(spoken.buffer, spoken.byteOffset, spoken.length / 2);
+  const last = samples.findLastIndex((sample) => Math.abs(sample) > 100);
+  if (last < 16_000) throw new Error("The Smart Turn sample is too short.");
+  const predict = (fraction: number) => {
+    const length = Math.floor((last + 1) * fraction) * 2;
+    const pcm = new Uint8Array(length + WAV_BYTES_PER_SECOND * 0.24);
+    pcm.set(spoken.subarray(0, length));
+    return Effect.runPromise(voice.predictTurnEnd(pcm));
+  };
+  const coldStart = await Effect.runPromise(voice.predictTurnEnd(new Uint8Array(WAV_BYTES_PER_SECOND)));
+  const partial = await predict(0.7);
+  const complete = await predict(1);
+  const silence = await Effect.runPromise(voice.predictTurnEnd(new Uint8Array(WAV_BYTES_PER_SECOND * 8)));
+  const ok =
+    partial !== null && partial < 0.7 && complete !== null && complete >= 0.7 && silence !== null && silence < 0.7;
+  return { sample: "smart-turn", coldStart, partial, complete, silence, ok };
+}
+
 async function main(): Promise<void> {
   const requested = process.argv.slice(2);
-  const modelIds = requested.length === 0 ? ["parakeet-unified-en-0.6b"] : requested;
+  const modelIds =
+    requested.length === 0 ? ["parakeet-unified-en-0.6b"] : requested.filter((id) => id !== "--smart-turn");
   const unknown = modelIds.find((modelId) => !isLocalVoiceModelId(modelId));
   if (unknown) throw new Error(`Not a local dictation model: ${unknown}`);
   await mkdir(OUTPUT, { recursive: true });
-  const temporary = await mkdtemp(join(tmpdir(), "openbot-transcription-smoke-"));
+  const temporary = await mkdtemp(join(OUTPUT, "openbot-transcription-smoke-"));
+  const hostPath = bundleVoiceTranscriptionHost(temporary);
   const voice = new VoiceTranscriptionService({
-    resourcesRoot: RESOURCES_ROOT,
-    modelDirectories: MODEL_DIRECTORIES,
+    resourcesRoot: VOICE_RESOURCES_ROOT,
+    modelDirectories: VOICE_MODEL_DIRECTORIES,
     preferences: new VoicePreferenceStore(join(temporary, "voice-preference.json")),
     apiKeys: {
       elevenlabs: new VoiceApiKeyStore({
@@ -254,33 +255,38 @@ async function main(): Promise<void> {
         cipher: { canPersist: () => false, encrypt: () => Buffer.alloc(0), decrypt: () => "" },
       }),
     },
-    spawnHost,
+    spawnHost: () => spawnHost(hostPath),
     openStreamSocket: openScribeSocket,
   });
   const results: unknown[] = [];
   let failed = false;
   try {
+    if (requested.includes("--smart-turn")) {
+      const result = await checkSmartTurn(voice, temporary);
+      results.push(result);
+      failed ||= !result.ok;
+    }
     const audio = new Map<string, Uint8Array>();
     for (const modelId of modelIds.filter(isLocalVoiceModelId)) {
-      const supportsLanguage = VOICE_MODELS.find((model) => model.id === modelId)?.supportsLanguage === true;
-      const samples = SAMPLES.filter((sample) => supportsLanguage || sample.language === AUTOMATIC_VOICE_LANGUAGE);
+      const samples = samplesFor(modelId);
       const downloadStartedAt = Date.now();
       const status = await Effect.runPromise(voice.downloadModel(modelId));
       if (status.phase !== "ready") throw new Error(`${modelId} is not ready: ${status.phase} ${status.message ?? ""}`);
       const downloadMs = Date.now() - downloadStartedAt;
       for (const sample of samples) {
         const wavBytes =
-          audio.get(sample.name) ?? (await spokenWav(sample.spoken ?? sample.text, sample.voice, temporary));
+          audio.get(sample.name) ??
+          encodeVoiceServerWav(await spokenPcm(sample.spoken ?? sample.text, sample.voice, temporary), 16_000);
         audio.set(sample.name, wavBytes);
         await Effect.runPromise(voice.setSettings({ modelId, language: sample.language, preferredLanguages: null }));
         const startedAt = Date.now();
         const { text } = await Effect.runPromise(voice.transcribe(wavBytes));
         const transcriptionMs = Date.now() - startedAt;
-        const wer = wordErrorRate(sample.text, text);
-        const firstWord = words(text)[0] === words(sample.text)[0];
+        const wer = errorRate(sample.text, text, sample.language);
+        const firstWordMatches = firstWord(text, sample.language) === firstWord(sample.text, sample.language);
         const audioSeconds = (wavBytes.byteLength - 44) / WAV_BYTES_PER_SECOND;
         const longEnough = audioSeconds >= (sample.minimumSeconds ?? 0);
-        const ok = wer <= MAXIMUM_WORD_ERROR_RATE && firstWord && longEnough;
+        const ok = wer <= MAXIMUM_WORD_ERROR_RATE && firstWordMatches && longEnough;
         failed ||= !ok;
         results.push({
           modelId,
@@ -289,7 +295,7 @@ async function main(): Promise<void> {
           expected: sample.text,
           text,
           wer,
-          firstWord,
+          firstWord: firstWordMatches,
           audioSeconds,
           longEnough,
           ok,
@@ -323,7 +329,7 @@ async function main(): Promise<void> {
   }
   if (failed)
     throw new Error(
-      "A transcription missed its first word, had too many word errors, had too little audio, or wrote words from a recording with no speech.",
+      "A Smart Turn check failed or a transcription missed its first word, had too many word errors, had too little audio, or wrote words from a recording with no speech.",
     );
 }
 

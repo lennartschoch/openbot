@@ -2,7 +2,6 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/mobile/assistant";
 
 export const messages = {
-  "mobile.assistant.settings.title": "Asistente",
   "mobile.assistant.settings.unsupported": "El asistente de Android solo está disponible en dispositivos Android.",
   "mobile.assistant.settings.systemTitle": "Asistente del sistema",
   "mobile.assistant.settings.systemFooter":

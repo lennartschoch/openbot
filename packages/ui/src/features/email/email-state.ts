@@ -7,6 +7,8 @@ import {
   emailDraftsFolder,
   emailFolderNameAllowed,
 } from "@openbot/contracts/ipc";
+import { sendersOf } from "@openbot/team-client/email-senders";
+import { inTagOrder } from "@openbot/team-client/email-tag-order";
 import { createEffect, createMemo, createStore, onCleanup, untrack } from "solid-js";
 import { useText } from "../../text";
 import { toast } from "../../toast";
@@ -29,6 +31,7 @@ import {
   folderTree,
   freeTagHue,
   isDraftsFolder,
+  listedMailboxId,
   movedTo,
   placeSources,
   roleFolder,
@@ -36,7 +39,6 @@ import {
   sameName,
   samePlace,
   senderName,
-  shownMailboxId,
   sortedTags,
 } from "./email-model";
 
@@ -63,12 +65,6 @@ export interface EmailComposeDraft {
   text: string;
   template: EmailChosenTemplate | null;
   attachments: DraftAttachment[];
-}
-
-export interface EmailSender {
-  address: string;
-  name: string;
-  count: number;
 }
 
 interface EmailViewStore {
@@ -109,17 +105,6 @@ export function orderTarget(item: EmailOrderItem): string {
   return item.kind === "tag" ? tagTarget(item.tagId) : folderTarget(item.accountId, item.path);
 }
 
-function sendersOf(threads: readonly EmailListItem[]): EmailSender[] {
-  const entries = new Map<string, EmailSender>();
-  for (const thread of threads) {
-    const address = thread.from.address.toLowerCase();
-    const entry = entries.get(address);
-    if (entry) entry.count += 1;
-    else entries.set(address, { address, name: senderName(thread.from), count: 1 });
-  }
-  return [...entries.values()].sort((left, right) => right.count - left.count || left.name.localeCompare(right.name));
-}
-
 export function createEmailView(
   model: EmailModel,
   voice?: EmailVoice,
@@ -153,12 +138,21 @@ export function createEmailView(
   const tagById = (tagId: string): EmailTag | undefined => overview()?.tags.find((tag) => tag.id === tagId);
   const tagsOf = (item: { tagIds: readonly string[] }) => tags().filter((tag) => item.tagIds.includes(tag.id));
   const account = (accountId: string) => accountById(overview(), accountId);
-  const scope = () => shownMailboxId(overview(), data.accountScope);
+  const scope = () => listedMailboxId(overview(), data);
+  const allInboxes = () => scope() === null && accounts().length > 1;
   const scopeAccount = () => {
     const accountId = scope();
     return accountId === null ? undefined : accountById(overview(), accountId);
   };
-  const inScope = (accountId: string) => scope() === accountId;
+  const scopeAccounts = (): EmailAccount[] => {
+    if (allInboxes()) return accounts();
+    const shown = scopeAccount();
+    return shown ? [shown] : [];
+  };
+  const inScope = (accountId: string) => {
+    const current = scope();
+    return current === null || current === accountId;
+  };
   const folder = (accountId: string, path: string): EmailFolder | undefined =>
     overview()?.folders.find((entry) => entry.accountId === accountId && entry.path === path);
   const folderIndexes = createMemo(() => {
@@ -185,7 +179,10 @@ export function createEmailView(
     data.threads.filter((item) => inScope(item.accountId) && filterMatches(state.filter, item, data.keptUnread)),
   );
   const bySender = (item: EmailListItem) => state.sender === null || item.from.address.toLowerCase() === state.sender;
-  const visible = createMemo(() => fromAnyone().filter(bySender));
+  const visible = createMemo(() => {
+    const shown = fromAnyone().filter(bySender);
+    return data.sort === "tags" ? inTagOrder(shown, tags()) : shown;
+  });
   const senders = createMemo(() => sendersOf(fromAnyone()));
   const filterCount = (filter: EmailFilter) =>
     data.threads.filter(
@@ -206,10 +203,6 @@ export function createEmailView(
     (overview()?.folders ?? [])
       .filter((entry) => entry.role === "inbox" && inScope(entry.accountId))
       .reduce((sum, entry) => sum + entry.unread, 0);
-  const starredCount = () =>
-    (overview()?.folders ?? [])
-      .filter((entry) => entry.role === "flagged" && inScope(entry.accountId))
-      .reduce((sum, entry) => sum + entry.total, 0);
   const viewedFolder = () => {
     const place = data.place;
     if (place.kind !== "folder" || data.query !== "") return undefined;
@@ -305,6 +298,12 @@ export function createEmailView(
     if (open && open.accountId !== accountId) model.preview(null);
     model.setAccountScope(accountId);
   };
+  const showAllInboxes = () => {
+    setState((draft) => {
+      draft.sender = null;
+    });
+    model.showAllInboxes();
+  };
   const setFilter = (filter: EmailFilter) =>
     setState((draft) => {
       draft.filter = filter;
@@ -369,7 +368,6 @@ export function createEmailView(
     });
   const toggleCollapsed = (accountId: string, path: string) => toggleCollapsedId(folderTarget(accountId, path));
   const isCollapsed = (accountId: string, path: string) => state.collapsed.includes(folderTarget(accountId, path));
-  const toggleSection = (id: string) => toggleCollapsedId(id);
   const isSectionCollapsed = (id: string) => state.collapsed.includes(id);
 
   const startNewFolder = (accountId: string, parentPath: string | null, key?: string, sender?: boolean) =>
@@ -449,6 +447,17 @@ export function createEmailView(
     const current = overview();
     return current ? placeSources(current, place).filter((entry) => inScope(entry.accountId) && entry.unread > 0) : [];
   };
+  const tagFilter = () => (data.tag === null ? undefined : tagById(data.tag));
+  const isFiltered = () => state.filter !== "all" || state.sender !== null || data.tag !== null;
+  const canFilterTags = () => tags().length > 0 && data.place.kind !== "tag";
+  const clearFilters = () => {
+    setState((draft) => {
+      draft.searching = false;
+      draft.filter = "all";
+      draft.sender = null;
+    });
+    model.clearListing();
+  };
   const canMarkRead = (place: EmailPlace) => unreadSources(place).length > 0;
   const markRead = (place: EmailPlace) => {
     for (const entry of unreadSources(place)) model.markRead(entry.accountId, entry.path);
@@ -505,9 +514,10 @@ export function createEmailView(
     if (!item) return false;
     if (target === INBOX_TARGET) return !isInbox(item);
     if (target.startsWith("tag:")) return !item.tagIds.includes(target.slice(4));
-    return (
-      target !== folderTarget(item.accountId, item.folderPath) && target.startsWith(`folder:${item.accountId}\u001f`)
-    );
+    const prefix = folderTarget(item.accountId, "");
+    if (!target.startsWith(prefix)) return false;
+    const path = target.slice(prefix.length);
+    return path !== item.folderPath && folder(item.accountId, path)?.selectable === true;
   };
   const startDrag = (key: string) =>
     setState((draft) => {
@@ -608,11 +618,11 @@ export function createEmailView(
     state,
     accounts,
     tags,
-    tagById,
     tagsOf,
     account,
-    scope,
     scopeAccount,
+    scopeAccounts,
+    allInboxes,
     folder,
     tree,
     childrenOf,
@@ -627,7 +637,6 @@ export function createEmailView(
     ruleOf: (accountId: string, address: string) => ruleOf(overview(), accountId, address),
     rulesIn,
     inboxUnread,
-    starredCount,
     draftCount,
     isDraft,
     viewedFolder,
@@ -642,8 +651,13 @@ export function createEmailView(
     toggleTag,
     setPlace,
     setScope,
+    showAllInboxes,
     setFilter,
     setSender,
+    tagFilter,
+    isFiltered,
+    canFilterTags,
+    clearFilters,
     setSearching,
     setComposing,
     openDraft,
@@ -654,7 +668,7 @@ export function createEmailView(
     clearReply,
     toggleCollapsed,
     isCollapsed,
-    toggleSection,
+    toggleSection: toggleCollapsedId,
     isSectionCollapsed,
     canReorder,
     canMoveBy,

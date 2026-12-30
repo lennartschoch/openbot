@@ -1,11 +1,35 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createOpenBotLogger } from "@openbot/logging";
 import { Effect, Option, Schema } from "effect";
+
+const logger = createOpenBotLogger("antigravity-token-import");
 
 const LEGACY_TOKEN_FILE = "acp_token.json";
 
-export const ANTIGRAVITY_TOKEN_FILE = "antigravity-oauth-token";
+const ANTIGRAVITY_TOKEN_FILE = "antigravity-oauth-token";
+
+const ANTIGRAVITY_UNIFIED_TOKEN_FILE = "antigravity-oauth-token-unified";
+
+export const ANTIGRAVITY_UNIFIED_SESSION_FILE = "antigravity-oauth-token-unified-session";
+
+const UNIFIED_LOGIN_ALLOWED = new Set(["", "1", "true", "on"]);
+
+export interface AntigravitySignInFile {
+  readonly tokenFile: string;
+  readonly unified: boolean;
+}
+
+export function antigravitySignInFile(
+  appDataDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): AntigravitySignInFile {
+  const unified =
+    UNIFIED_LOGIN_ALLOWED.has((env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase()) &&
+    existsSync(join(appDataDir, ANTIGRAVITY_UNIFIED_SESSION_FILE));
+  return { tokenFile: join(appDataDir, unified ? ANTIGRAVITY_UNIFIED_TOKEN_FILE : ANTIGRAVITY_TOKEN_FILE), unified };
+}
 
 const IMPORTED_MARKER = "openbot-token-imported";
 
@@ -35,7 +59,11 @@ export function importAntigravityToken(appDataDir: string): void {
     const authState = join(cache, "acp-auth-state.json");
     if (!existsSync(authState)) writeExclusive(authState, JSON.stringify({ methodId: GOOGLE_SIGN_IN }));
     writeMarker(marker);
-  } catch {}
+  } catch (error) {
+    logger.warn("OpenBot could not import the Google sign-in of Antigravity.", {
+      code: error instanceof Error && "code" in error ? String(error.code) : null,
+    });
+  }
 }
 
 const LegacySettings = Schema.Struct({

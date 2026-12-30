@@ -1,6 +1,7 @@
 import type { InstallerProviderId, ManagedProviderId, ManagedToolRuntimeId } from "./agent-providers";
+import type { FollowUpPreferences } from "./follow-up-preferences";
 import type { AboveAppsSupport } from "./ipc-agent-dock";
-import type { AgentModelId, AvatarColor } from "./ipc-agent-identity";
+import type { AgentModelId, AgentReasoningEffort, AvatarColor } from "./ipc-agent-identity";
 import type { AgentProviderId } from "./ipc-agent-status";
 import { integerInRange, isFiniteNumber, isIdentifier } from "./ipc-bounded-values";
 import { decodeRecord, nullableNumber, requiredBoolean, requiredNumber, requiredString } from "./ipc-decoding";
@@ -17,7 +18,9 @@ export interface AppInfo {
   variant: AppVariant;
   analyticsCaptureUrl?: string;
   analyticsInstallId?: string;
+  telemetryOff?: true;
   softwareRendering?: boolean;
+  meetEnabled?: boolean;
   hourCycle?: HourCycle;
   aboveAppsSupport?: AboveAppsSupport;
   dynamicIslandUnavailable?: boolean;
@@ -72,7 +75,26 @@ export interface UpdateStatus {
   idleRestart?: IdleRestart;
   stagedVersion?: string;
   requiredVersion?: string;
+  installedAutomatically?: boolean;
+  installingAutomatically?: boolean;
+  automaticRefusal?: AutomaticUpdateRefusal;
 }
+
+export const AUTOMATIC_UPDATE_REFUSALS = [
+  "check_failed",
+  "not_offered",
+  "outside_rollout",
+  "superseded",
+  "too_new",
+  "low_disk",
+  "needs_permission",
+  "install_location",
+  "not_ready",
+] as const;
+export type AutomaticUpdateRefusal = (typeof AUTOMATIC_UPDATE_REFUSALS)[number];
+
+export const UNSAVED_WORK_KINDS = ["draft", "edit", "voice"] as const;
+export type UnsavedWorkKind = (typeof UNSAVED_WORK_KINDS)[number];
 
 export const IDLE_RESTART_TARGETS = ["relaunch", "update"] as const;
 export type IdleRestartTarget = (typeof IDLE_RESTART_TARGETS)[number];
@@ -91,9 +113,10 @@ export interface UpdatePreference {
   allowRemoteUpdates: boolean;
   autoInstall: boolean;
   earlyAccess: boolean;
+  autoInstallIsDefault?: boolean;
 }
 
-export type UpdatePreferenceChange = Partial<UpdatePreference>;
+export type UpdatePreferenceChange = Partial<Omit<UpdatePreference, "autoInstallIsDefault">>;
 
 export const UPDATE_RESTART_MODES = ["when-idle", "now"] as const;
 export type UpdateRestartMode = (typeof UPDATE_RESTART_MODES)[number];
@@ -117,6 +140,26 @@ export interface HostUpdateStatus {
   autoDownload: boolean;
   autoInstall: boolean;
   restart: ScheduledUpdateRestart | null;
+}
+
+export function hostUpdateRunning(status: HostUpdateStatus): boolean {
+  return (
+    status.phase === "checking" ||
+    status.phase === "downloading" ||
+    status.phase === "installing" ||
+    status.restart !== null
+  );
+}
+
+export function hostUpdateAvailable(status: HostUpdateStatus): boolean {
+  return (
+    status.remoteUpdates === "allowed" &&
+    status.availableVersion !== null &&
+    status.availableVersion !== status.currentVersion &&
+    status.phase !== "unsupported" &&
+    status.phase !== "up-to-date" &&
+    status.errorCode !== "install_failed"
+  );
 }
 
 export type HostUpdateSettingsChange = Partial<Pick<UpdatePreference, "autoDownload" | "autoInstall">>;
@@ -152,17 +195,134 @@ export interface AppSetupState {
   completed: boolean;
   preferredProvider: AgentProviderId | null;
   preferredModel: AgentModelId | null;
+  preferredReasoningEffort?: AgentReasoningEffort;
 }
 
 export interface SaveSetupInput {
   preferredProvider: AgentProviderId;
   preferredModel: AgentModelId | null;
+  preferredReasoningEffort?: AgentReasoningEffort;
 }
 
-export type HostDefaultProvider = Pick<AppSetupState, "preferredProvider" | "preferredModel">;
+export const SETUP_HISTORY_PROVIDERS = ["claude", "codex", "antigravity"] as const satisfies readonly AgentProviderId[];
+export type SetupHistoryProvider = (typeof SETUP_HISTORY_PROVIDERS)[number];
+export const SETUP_HISTORY_ROLES = [
+  "debug",
+  "build",
+  "review",
+  "test",
+  "design",
+  "ship",
+  "data",
+  "automate",
+  "research",
+  "write",
+  "inbox",
+  "plan",
+  "language",
+  "marketing",
+] as const;
+export type SetupHistoryRole = (typeof SETUP_HISTORY_ROLES)[number];
+export const SETUP_HISTORY_TOOLS = [
+  "React",
+  "React Native",
+  "TypeScript",
+  "JavaScript",
+  "Next.js",
+  "Vue",
+  "SolidJS",
+  "CSS",
+  "HTML",
+  "Tailwind",
+  "Swift",
+  "SwiftUI",
+  "Kotlin",
+  "Flutter",
+  "iOS",
+  "Android",
+  "Python",
+  "Rust",
+  "Go",
+  "Java",
+  "Ruby",
+  "Node.js",
+  "Bun",
+  "SQL",
+  "PostgreSQL",
+  "SQLite",
+  "Supabase",
+  "GraphQL",
+  "Docker",
+  "Kubernetes",
+  "AWS",
+  "Cloudflare",
+  "GitHub",
+  "GitLab",
+  "Playwright",
+  "Jest",
+  "Vitest",
+  "Figma",
+  "Framer",
+  "Excel",
+  "Google Sheets",
+  "Power BI",
+  "Gmail",
+  "Outlook",
+  "Slack",
+  "Teams",
+  "Linear",
+  "Jira",
+  "Notion",
+  "Google Docs",
+  "PowerPoint",
+  "Salesforce",
+  "HubSpot",
+  "Zapier",
+  "n8n",
+  "WordPress",
+  "Shopify",
+  "LinkedIn",
+  "YouTube",
+  "Instagram",
+  "TikTok",
+  "Google Ads",
+] as const;
+export type SetupHistoryTool = (typeof SETUP_HISTORY_TOOLS)[number];
+export const SETUP_HISTORY_LIMIT = 100;
+export interface SetupHistoryMatch {
+  role: SetupHistoryRole;
+  count: number;
+  tools: SetupHistoryTool[];
+}
+export interface SetupHistorySummary {
+  requests: number;
+  matches: SetupHistoryMatch[];
+}
+
+export const SETUP_AGENT_ROLES = [...SETUP_HISTORY_ROLES, "shop", "sales"] as const;
+export type SetupAgentRole = (typeof SETUP_AGENT_ROLES)[number];
+export const SETUP_AGENT_LIMITS = { agents: 3, name: 40, job: 60, intro: 200, instruction: 1200 } as const;
+export interface SetupAgentSuggestion {
+  role: SetupAgentRole;
+  name: string;
+  job: string;
+  intro: string;
+  instruction: string;
+  count: number;
+}
+export interface SetupAgentSuggestions {
+  requests: number;
+  agents: SetupAgentSuggestion[];
+}
+
+export type HostDefaultProvider = Omit<AppSetupState, "completed">;
 
 export interface AnalyticsPreference {
   enabled: boolean;
+}
+
+export interface TelemetryPreference {
+  off: boolean;
 }
 
 export const RENDERER_TIMING_LIMITS = {
@@ -190,6 +350,7 @@ export interface CentralAuthUser {
   name: string | null;
   avatarUrl: string | null;
   analyticsEnabled?: boolean | null;
+  followUpPreferences?: FollowUpPreferences | null;
   chatColor?: AvatarColor | null;
 }
 
@@ -220,6 +381,20 @@ export type CentralAuthState =
   | { status: "company_sign_in"; email: string; issue?: CentralAuthIssue | undefined }
   | { status: "signed_in"; user: CentralAuthUser }
   | { status: "error"; issue: CentralAuthIssue };
+
+export interface SavedAccount {
+  id: string;
+  email: string;
+  name: string | null;
+  avatarUrl: string | null;
+  expired: boolean;
+}
+
+export interface SavedAccountsState {
+  accounts: SavedAccount[];
+  complete: boolean;
+  adding: CentralAuthState | null;
+}
 
 export interface CompanySignInConnection {
   issuer: string;
@@ -361,6 +536,7 @@ export interface ComputerUsePermission {
 }
 
 export interface ComputerUseState {
+  browserProfileAccess: boolean;
   status: ComputerUseStatus;
   permissions: readonly ComputerUsePermission[];
   message: string | null;
@@ -373,6 +549,7 @@ export interface ComputerUsePermissionApp {
 
 export interface ComputerUseHighlightPlacement {
   id: string;
+  cursorOnly?: true;
   x: number;
   y: number;
   width: number;
@@ -400,12 +577,16 @@ export interface ComputerUseCursorPoint {
   x: number;
   y: number;
   pressedAt?: number;
+  rapid?: true;
+  dragFrom?: { x: number; y: number; durationMs: number };
 }
 
 export interface ChatWindowTarget {
   serverId: string;
   agentId: string;
 }
+
+export type NavigationSwipeDirection = "back" | "forward";
 
 export interface EmailWindowTarget {
   serverId: string;
@@ -416,35 +597,38 @@ export interface SentMessageStats {
   sentCount: number;
 }
 
-export type ExternalDestination =
-  | "opencode-install"
-  | "opencode-auth"
-  | "agent-setup"
-  | "claude-install"
-  | "hermes-install"
-  | "feedback"
-  | "report-problem"
-  | "message"
-  | "changelog"
-  | "guides"
-  | "discord"
-  | "github"
-  | "x"
-  | "threads"
-  | "instagram"
-  | "tiktok"
-  | "facebook"
-  | "linkedin"
-  | "reddit"
-  | "x-post"
-  | "threads-post"
-  | "linkedin-post"
-  | "reddit-post"
-  | "facebook-post"
-  | "instagram-post"
-  | "tiktok-post"
-  | "grok-bot-export"
-  | "hosted-server-contact"
-  | "download"
-  | "chrome-extension"
-  | "mac-screen-recording";
+export const EXTERNAL_DESTINATION_IDS = [
+  "opencode-install",
+  "opencode-auth",
+  "agent-setup",
+  "claude-install",
+  "hermes-install",
+  "feedback",
+  "report-problem",
+  "message",
+  "changelog",
+  "guides",
+  "discord",
+  "github",
+  "x",
+  "threads",
+  "instagram",
+  "tiktok",
+  "facebook",
+  "linkedin",
+  "reddit",
+  "x-post",
+  "threads-post",
+  "linkedin-post",
+  "reddit-post",
+  "facebook-post",
+  "instagram-post",
+  "tiktok-post",
+  "grok-bot-export",
+  "hosted-server-contact",
+  "download",
+  "chrome-extension",
+  "mac-screen-recording",
+] as const;
+
+export type ExternalDestination = (typeof EXTERNAL_DESTINATION_IDS)[number];

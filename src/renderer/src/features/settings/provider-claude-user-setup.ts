@@ -61,7 +61,7 @@ export function createProviderClaudeUserSetup(
     serverId: () => source()?.serverId,
     status,
     read: async (serverId) => (await api.get(source(), serverId)).enabled,
-    save: async (enabled, serverId) => (await api.set(enabled, source(), serverId)).enabled,
+    save: (serverId) => async (enabled) => (await api.set(enabled, source(), serverId)).enabled,
     loadFailed: () => t(api.loadFailedKey),
   });
   const setup: ProviderClaudeUserSetup = {

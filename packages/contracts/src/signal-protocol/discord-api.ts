@@ -14,9 +14,17 @@ export const DISCORD_ATTACHMENTS_LIMIT = 10;
 
 export const DISCORD_ROLES_LIMIT = 250;
 
+export const DISCORD_THREAD_NAME_LIMIT = 100;
+
+export const DISCORD_POST_TAGS_LIMIT = 5;
+
+export const DISCORD_FORUM_TAGS_LIMIT = 20;
+
 export const DISCORD_QUOTE_TEXT_LIMIT = 4_000;
 
 const QUOTE_DECODE_LIMIT = 8_000;
+
+const DISCORD_CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
 export const DISCORD_EMBEDS_LIMIT = 10;
 
@@ -142,6 +150,19 @@ export type DiscordApiRequest =
   | { op: "listRoles"; guildId: string }
   | { op: "interactionReply"; guildId: string; interactionId: string; content: string }
   | {
+      op: "updateThread";
+      guildId: string;
+      channelId: string;
+      name?: string | undefined;
+      locked?: boolean | undefined;
+      archived?: boolean | undefined;
+      pinned?: boolean | undefined;
+      appliedTags?: string[] | undefined;
+    }
+  | { op: "deleteThread"; guildId: string; channelId: string }
+  | { op: "forumTags"; guildId: string; channelId: string }
+  | { op: "memberPermissions"; guildId: string; channelId: string; userId: string }
+  | {
       op: "upload";
       guildId: string;
       channelId: string;
@@ -155,6 +176,7 @@ export interface DiscordHistoryMessage {
   authorId: string;
   authorName: string;
   authorIsBot: boolean;
+  mentionsOpenBot?: boolean;
   content: string;
   replyToId: string | null;
   sentAt: string;
@@ -172,6 +194,11 @@ export interface DiscordChannelSummary {
 export interface DiscordChannelList {
   channels: DiscordChannelSummary[];
   omitted: number;
+}
+
+export interface DiscordForumTags {
+  tags: { id: string; name: string }[];
+  required: boolean;
 }
 
 export interface DiscordRoleSummary {
@@ -344,11 +371,13 @@ export function decodeDiscordHistory(value: unknown): DiscordHistoryMessage[] {
   return messages.map((entry) => {
     const item = record(entry);
     if (!isBoolean(item.authorIsBot)) invalid();
+    if (item.mentionsOpenBot !== undefined && !isBoolean(item.mentionsOpenBot)) invalid();
     return {
       id: snowflake(item.id),
       authorId: snowflake(item.authorId),
       authorName: text(item.authorName),
       authorIsBot: item.authorIsBot,
+      ...(isBoolean(item.mentionsOpenBot) ? { mentionsOpenBot: item.mentionsOpenBot } : {}),
       content: text(item.content),
       replyToId: nullableSnowflake(item.replyToId),
       sentAt: text(item.sentAt),
@@ -380,6 +409,33 @@ export function decodeDiscordRoles(value: unknown): DiscordRoleSummary[] {
     const item = record(entry);
     return { id: snowflake(item.id), name: text(item.name) };
   });
+}
+
+export function decodeDiscordForumTags(value: unknown): DiscordForumTags {
+  const item = record(value);
+  if (!Array.isArray(item.tags) || item.tags.length > DISCORD_FORUM_TAGS_LIMIT || !isBoolean(item.required)) invalid();
+  return {
+    tags: item.tags.map((entry) => {
+      const tag = record(entry);
+      return { id: snowflake(tag.id), name: text(tag.name) };
+    }),
+    required: item.required,
+  };
+}
+
+export function decodeDiscordPermissions(value: unknown): bigint {
+  const permissions = text(record(value).permissions);
+  if (!/^[0-9]{1,30}$/u.test(permissions)) invalid();
+  return BigInt(permissions);
+}
+
+export function isDiscordCdnUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && DISCORD_CDN_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function decodeDiscordApiError(value: unknown): DiscordApiErrorBody["error"] | null {

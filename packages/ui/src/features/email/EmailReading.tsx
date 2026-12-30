@@ -1,3 +1,4 @@
+import { EMAIL_READER_INPUTS, emailTextSegments } from "@openbot/brand/email-html";
 import {
   canSendFromEmailAddress,
   EMAIL_LIMITS,
@@ -9,6 +10,7 @@ import {
   emailReplyFrom,
 } from "@openbot/contracts/ipc";
 import {
+  AppWindow,
   Archive,
   ArrowDown,
   ArrowUp,
@@ -29,6 +31,7 @@ import {
   Kbd,
   LabelTooltip,
   LabelTooltipTrigger,
+  Link2,
   Mail,
   MessageSquareReply,
   Plus,
@@ -39,6 +42,7 @@ import {
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { MenuMark } from "../../components/MenuMark";
 import { Composer, composeContent, type EmailDraft, FromMenu } from "./EmailCompose";
 import { DictationGlow } from "./EmailDictation";
 import { EmailHtmlBody, type EmailHtmlHost } from "./EmailHtmlBody";
@@ -46,7 +50,6 @@ import { moveTo, senderHere, threadHere } from "./EmailList";
 import {
   EmailAddressMenu,
   FolderMark,
-  MenuMark,
   openReply,
   revealSelectedRow,
   SenderMark,
@@ -55,7 +58,6 @@ import {
 } from "./EmailParts";
 import type { EmailReplySuggester } from "./EmailSuggestions";
 import { EmailTemplatePreview } from "./EmailTemplateMenu";
-import { EMAIL_READER_INPUTS, emailTextSegments } from "./email-html";
 import {
   EMAIL_KEYS,
   type EmailDraftContent,
@@ -578,7 +580,7 @@ function MoveMenu(props: { view: EmailViewState; item: EmailListItem }) {
               <DropdownMenu.Item
                 class="email-move-item"
                 style={{ "--email-depth": String(entry.depth) }}
-                disabled={here(entry.folder.path)}
+                disabled={here(entry.folder.path) || !entry.folder.selectable}
                 onSelect={() => pick(entry.folder.path)}
               >
                 <FolderMark icon={entry.folder.icon} />
@@ -678,6 +680,17 @@ function MoreMenu(props: { view: EmailViewState; item: EmailListItem }) {
             {props.item.unread ? t("email.action.markRead") : t("email.action.markUnread")}
             <Kbd class="ui-menu-trailing">{EMAIL_KEYS.unread}</Kbd>
           </DropdownMenu.Item>
+          <Show when={props.view.model.canLink}>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => props.view.model.copyLink(props.item, "web")}>
+              <Link2 aria-hidden="true" />
+              {t("email.action.copyLink")}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => props.view.model.copyLink(props.item, "app")}>
+              <AppWindow aria-hidden="true" />
+              {t("email.action.copyAppLink")}
+            </DropdownMenu.Item>
+          </Show>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -1055,7 +1068,12 @@ export function ReadingPane(props: { view: EmailViewState; item: EmailListItem }
               >
                 <Show
                   when={editableDraft(newestDraft(list()) ?? list().at(-1))}
-                  fallback={<ThreadMessages messages={list()} pictureUrl={threadPictures(view)} rich={rich} />}
+                  fallback={
+                    <>
+                      <p class="email-message-note">{t("email.thread.draftNotEditable")}</p>
+                      <ThreadMessages messages={list()} pictureUrl={threadPictures(view)} rich={rich} />
+                    </>
+                  }
                 >
                   <For each={[props.item.key]} keyed>
                     {() => <DraftEditor view={view} item={props.item} messages={list()} />}

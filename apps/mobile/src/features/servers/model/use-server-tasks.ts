@@ -1,4 +1,5 @@
 import type { AgentTask } from "@openbot/contracts/ipc";
+import { isAgentTaskListed } from "@openbot/team-client/agent-tasks";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
@@ -20,6 +21,8 @@ export interface ServerTasks {
 
 export type ServerTaskLists = Omit<ServerTasks, "agents">;
 
+export const TASK_LISTS_KEPT_BY_EVENTS_MS = 5 * 60_000;
+
 const NO_AGENT_IDS: readonly string[] = [];
 
 function serverAgentsOf(
@@ -36,9 +39,9 @@ function serverAgentsOf(
 
 export function useServerTaskLists(
   serverId: string,
-  options: { agentId?: string; enabled?: boolean } = {},
+  options: { agentId?: string; enabled?: boolean; staleTime?: number } = {},
 ): ServerTaskLists {
-  const { agentId, enabled = true } = options;
+  const { agentId, enabled = true, staleTime } = options;
   const queryScope = useQueryScope();
   const { loadAgentTasks } = useMobileWorkspaceActions();
   const online = useMobileWorkspaceSelector((current) =>
@@ -56,20 +59,23 @@ export function useServerTaskLists(
       queryKey: queryKeys.agentTasks(queryScope, serverId, id),
       enabled: enabled && online && supported,
       retry: false,
+      ...(staleTime === undefined ? {} : { staleTime }),
       queryFn: () => loadAgentTasks(id, serverId),
     })),
   });
   const known = new Set(agentIds);
   const failed = lists.filter((list) => list.isError);
   return {
-    tasks: lists.flatMap((list) => list.data?.tasks ?? []).filter((task) => known.has(task.agentId)),
+    tasks: lists
+      .flatMap((list) => list.data?.tasks ?? [])
+      .filter((task) => known.has(task.agentId) && isAgentTaskListed(task)),
     online,
     supported,
     ready: lists.every((list) => list.data !== undefined || list.isError),
     retry:
       failed.length > 0
         ? () => {
-            for (const list of failed) void list.refetch();
+            for (const list of failed) void list.refetch({ cancelRefetch: false });
           }
         : null,
   };
@@ -79,7 +85,10 @@ function sameAgents(previous: readonly MobileAgent[], next: readonly MobileAgent
   return previous.length === next.length && previous.every((agent, index) => agent === next[index]);
 }
 
-export function useServerTasks(serverId: string, options: { agentId?: string; enabled?: boolean } = {}): ServerTasks {
+export function useServerTasks(
+  serverId: string,
+  options: { agentId?: string; enabled?: boolean; staleTime?: number } = {},
+): ServerTasks {
   const { agentId } = options;
   const serverAgents = useMobileWorkspaceSelector((current) => serverAgentsOf(current, serverId, agentId), sameAgents);
   return { agents: serverAgents, ...useServerTaskLists(serverId, options) };

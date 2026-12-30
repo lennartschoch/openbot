@@ -12,7 +12,8 @@ import { dirname, resolve } from "node:path";
 
 const source = resolve(process.env.OPENBOT_ACCOUNT_DB?.trim() || "account.sqlite");
 const target = resolve(
-  process.argv[2] ?? `${source.replace(/\.sqlite$/u, "")}-backup-${new Date().toISOString().replace(/[:.]/gu, "-")}.sqlite`,
+  process.argv[2] ??
+    `${source.replace(/\.sqlite$/u, "")}-backup-${new Date().toISOString().replace(/[:.]/gu, "-")}.sqlite`,
 );
 
 try {

@@ -1,7 +1,6 @@
 import { defineMessages } from "../../../message";
 
 export const messages = defineMessages("mobile.assistant", {
-  "mobile.assistant.settings.title": "Assistant",
   "mobile.assistant.settings.unsupported": "Android Assistant is available only on Android devices.",
   "mobile.assistant.settings.systemTitle": "System assistant",
   "mobile.assistant.settings.systemFooter":

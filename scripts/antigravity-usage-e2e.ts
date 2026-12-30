@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { accountUsageHasReading, isAccountUsage, usageQuotaForModel } from "@openbot/contracts/ipc";
+import {
+  type AccountUsageLimit,
+  accountUsageHasReading,
+  DEFAULT_PROVIDER_ACCOUNT_ID,
+  isAccountUsage,
+  usageQuotaForModel,
+} from "@openbot/contracts/ipc";
 import { teeLogLines } from "@openbot/logging";
-import { planLimitRows } from "@openbot/team-client/plan-limits";
+import { planLimitRows, spentUsageWindow } from "@openbot/team-client/plan-limits";
 import { normalizeAccountUsage, UsageReadFailed } from "../src/backend/agent/account-usage";
 import type { AgentClient } from "../src/backend/agent-client";
 import { type AgentCliInfo, resolveAntigravityCli } from "../src/backend/cli";
@@ -17,10 +24,12 @@ import {
   type ProviderClientContext,
   requireProviderDriver,
 } from "../src/backend/provider-drivers";
-import { completeLines } from "./complete-lines";
+import { readJsonl } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/antigravity-usage-e2e");
 const TOKEN_FILE = "antigravity-oauth-token";
+const UNIFIED_TOKEN_FILE = "antigravity-oauth-token-unified";
+const UNIFIED_SESSION_FILE = "antigravity-oauth-token-unified-session";
 const FIRST = "first@example.com";
 const SECOND = "second@example.com";
 const SIGNED_OUT = "signed-out@example.com";
@@ -180,7 +189,10 @@ const env = {
 if (process.argv[2] === "-p" || process.argv[2] === "usage") {
   const command = process.argv[2] === "usage";
   const home = process.env.HOME;
-  const link = path.join(home, ".gemini", "antigravity-cli", "${TOKEN_FILE}");
+  const cliDir = path.join(home, ".gemini", "antigravity-cli");
+  const unifiedAllowed = ["", "1", "true", "on"].includes((process.env.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase());
+  const unified = unifiedAllowed && fs.existsSync(path.join(cliDir, "${UNIFIED_SESSION_FILE}"));
+  const link = path.join(cliDir, unified ? "${UNIFIED_TOKEN_FILE}" : "${TOKEN_FILE}");
   let symlinked = false;
   let target = null;
   let email = null;
@@ -190,7 +202,7 @@ if (process.argv[2] === "-p" || process.argv[2] === "usage") {
     email = JSON.parse(fs.readFileSync(link, "utf8")).id_token_email;
   } catch {}
   const proxy = process.env.HTTPS_PROXY ?? null;
-  log({ event: "usage", argv: process.argv.slice(2), home, cwd: process.cwd(), symlinked, target, email, env, proxy });
+  log({ event: "usage", argv: process.argv.slice(2), home, cwd: process.cwd(), symlinked, target, email, env, proxy, unified });
   const answers = JSON.parse(fs.readFileSync(process.env.FAKE_AGY_ANSWERS, "utf8"));
   const answer = answers[email ?? ""];
   const logFile = process.argv[process.argv.indexOf("--log-file") + 1] ?? "";
@@ -230,7 +242,6 @@ if (process.argv[2] === "-p" || process.argv[2] === "usage") {
         sessionId: "s-" + message.id,
         models: { availableModels: [{ modelId: "gemini-fake", name: "Gemini Fake" }], currentModelId: "gemini-fake" },
       } });
-    if (message.method === "session/prompt") log({ event: "prompt" });
     write({ id: message.id, result: {} });
   };
   let buffer = "";
@@ -259,7 +270,7 @@ interface FakeEnvironment {
 
 interface LogEntry {
   pid: number;
-  event: "usage" | "start" | "prompt";
+  event: "usage" | "start";
   argv?: string[];
   home?: string;
   cwd?: string;
@@ -268,6 +279,7 @@ interface LogEntry {
   email?: string | null;
   env?: FakeEnvironment;
   proxy?: string | null;
+  unified?: boolean;
 }
 
 interface UsageCase {
@@ -296,6 +308,9 @@ interface Report {
   unverified?: UsageCase & { logged: boolean };
   unverifiedOldCli?: UsageCase;
   signedOutCommand?: UsageCase;
+  unifiedOnly?: UsageCase;
+  unifiedOverLegacy?: UsageCase;
+  unifiedLoginOff?: UsageCase;
 }
 
 const root = await mkdtemp(join(tmpdir(), "openbot-antigravity-usage-e2e-"));
@@ -322,20 +337,6 @@ await writeFile(
   }),
 );
 
-async function entries(): Promise<LogEntry[]> {
-  const text = await readFile(log, "utf8").catch(() => "");
-  return completeLines(text)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
 async function install(version: string): Promise<AgentCliInfo> {
   const executable = join(root, "antigravity", version, "bin", "antigravity");
   await mkdir(join(root, "antigravity", version, "bin"), { recursive: true });
@@ -355,6 +356,29 @@ async function signedInHome(name: string, email: string): Promise<{ home: string
   });
   await writeFile(token, text, { mode: 0o600 });
   return { home, token, text };
+}
+
+async function unifiedSignInHome(
+  name: string,
+  email: string,
+  legacyEmail: string | null,
+): Promise<{ home: string; token: string; legacy: string }> {
+  const home = legacyEmail ? (await signedInHome(name, legacyEmail)).home : join(root, name);
+  const appData = join(home, "antigravity-acp");
+  const token = join(appData, UNIFIED_TOKEN_FILE);
+  await mkdir(appData, { recursive: true });
+  await writeFile(
+    token,
+    JSON.stringify({
+      token: { access_token: "fake", token_type: "Bearer", refresh_token: "fake", expiry: "2099-01-01T00:00:00Z" },
+      auth_method: "consumer",
+      id_token_email: email,
+      unified: true,
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(join(appData, UNIFIED_SESSION_FILE), "", { mode: 0o600 });
+  return { home, token, legacy: join(appData, TOKEN_FILE) };
 }
 
 async function readUsage(
@@ -384,7 +408,7 @@ async function readUsage(
     readings.push(reading);
   }
   const elapsedMs = Date.now() - startedAt;
-  const logged = await entries();
+  const logged = await readJsonl<LogEntry>(log);
   return {
     name,
     readings,
@@ -412,7 +436,7 @@ try {
   assert.ok(run, "the first read runs the usage command");
   report.firstAccount = {
     ...firstCase,
-    homeRemoved: !(await exists(run.home ?? "")),
+    homeRemoved: !existsSync(run.home ?? ""),
     tokenUnchanged: (await readFile(first.token, "utf8")) === first.text,
   };
   assert.equal(firstCase.usageRuns.length, 1, "later reads within a minute use the kept reading");
@@ -492,6 +516,26 @@ try {
     secondary: { usedPercent: 100, windowDurationMins: 10_080, resetsAt: at(ARGON_RESET) },
   });
   assert.equal(report.secondAccount.readings[2]?.rateLimits ?? null, null, "no Claude pool, no Claude reading");
+  const spentGroup = (limit: AccountUsageLimit, model: string) =>
+    spentUsageWindow(
+      [{ ...limit, id: "antigravity" }],
+      "antigravity",
+      DEFAULT_PROVIDER_ACCOUNT_ID,
+      model,
+      (at(FIVE_HOUR_RESET) - 3_600) * 1_000,
+    )?.group;
+  const argonSpent = normalizeAccountUsage(report.secondAccount.readings[0] ?? null).limits[0];
+  assert.ok(argonSpent);
+  assert.equal(spentGroup(argonSpent, "gemini-4-argon"), "Gemini 4 Argon", "a used Argon pool gives its own name");
+  assert.equal(spentGroup(argonSpent, "gemini-4-neon"), undefined, "other Gemini models still have quota");
+  const geminiSpent = {
+    ...argonSpent,
+    groups: (argonSpent.groups ?? []).map((group) => ({
+      ...group,
+      secondary: group.secondary && { ...group.secondary, usedPercent: 100 },
+    })),
+  };
+  assert.equal(spentGroup(geminiSpent, "gemini-4-neon"), null, "the main Gemini pool keeps the provider name");
 
   const claudePool = {
     primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: at(FIVE_HOUR_RESET) },
@@ -514,6 +558,7 @@ try {
   assert.deepEqual(claudeAgent?.rateLimits, { limitId: "antigravity", ...claudePool }, "a Claude model reads its pool");
   const claudeLimit = normalizeAccountUsage(claudeDock ?? null).limits[0];
   assert.ok(claudeLimit && accountUsageHasReading(claudeLimit), "a reading with only groups is kept");
+  assert.equal(spentGroup(claudeLimit, "claude-sonnet-5-5"), "Claude Sonnet 5.5", "a used Claude pool gives its name");
   const [claudeRow] = planLimitRows({ limits: [{ ...claudeLimit, id: "antigravity" }] });
   assert.deepEqual(claudeRow?.windows, [], "the phone ring has no Claude windows");
   assert.deepEqual(
@@ -655,6 +700,60 @@ try {
   report.signedOutCommand = await readUsage(commandCli, "signed out, CLI 1.5.22", [null]);
   assertNoReading(report.signedOutCommand, 1);
   assert.equal(report.signedOutCommand.readings[0]?.failedReason, null, "a signed-out account is not a failed reading");
+
+  const unifiedOnly = await unifiedSignInHome("unified-only-gemini", FIRST, null);
+  process.env.GEMINI_HOME = unifiedOnly.home;
+  report.unifiedOnly = await readUsage(usageCli, "unified sign-in of CLI 1.5.30 and later", [null]);
+  const [unifiedRun] = report.unifiedOnly.usageRuns;
+  assert.equal(report.unifiedOnly.usageRuns.length, 1, "a unified sign-in runs the usage command");
+  assert.equal(unifiedRun?.unified, true, "the CLI reads its unified sign-in slot");
+  assert.equal(unifiedRun?.email, FIRST, "the command reads the account's unified token");
+  assert.equal(unifiedRun?.target, await realpath(unifiedOnly.token), "through a link to the unified token file");
+  assert.deepEqual(report.unifiedOnly.readings[0]?.rateLimits, gemini, "a unified sign-in shows the Gemini usage");
+
+  const unifiedOverLegacy = await unifiedSignInHome("unified-over-legacy-gemini", FIRST, SIGNED_OUT);
+  process.env.GEMINI_HOME = unifiedOverLegacy.home;
+  report.unifiedOverLegacy = await readUsage(usageCli, "unified sign-in next to an old sign-in", [null]);
+  assert.equal(report.unifiedOverLegacy.usageRuns[0]?.email, FIRST, "the session file selects the unified token");
+  assert.deepEqual(report.unifiedOverLegacy.readings[0]?.rateLimits, gemini, "the old sign-in is not read");
+
+  const unifiedOff = await unifiedSignInHome("unified-login-off-gemini", SECOND, FIRST);
+  process.env.GEMINI_HOME = unifiedOff.home;
+  report.unifiedLoginOff = await readUsage(usageCli, "unified sign-in turned off", [null], {
+    ...NO_PROVIDER_CREDENTIALS,
+    providerEnvironment: (provider): Readonly<Record<string, string>> =>
+      provider === "antigravity" ? { AGY_UNIFIED_LOGIN: "0" } : {},
+  });
+  const [offRun] = report.unifiedLoginOff.usageRuns;
+  assert.equal(offRun?.unified, false, "with AGY_UNIFIED_LOGIN=0 the CLI reads the old slot");
+  assert.equal(offRun?.email, FIRST, "the command reads the old token, as the agent does");
+  assert.equal(offRun?.target, await realpath(unifiedOff.legacy), "through a link to the old token file");
+
+  const concurrentHome = await signedInHome("concurrent-gemini", FIRST);
+  process.env.GEMINI_HOME = concurrentHome.home;
+  await rm(log, { force: true });
+  const concurrentClient = requireProviderDriver("antigravity").createClient(usageCli, 30_000, NO_PROVIDER_CREDENTIALS);
+  clients.push(concurrentClient);
+  concurrentClient.start();
+  const concurrentReadings = await Promise.all(
+    [null, "gemini-4-neon", "claude-sonnet-5-5"].map((model) =>
+      runCauseEffect(
+        concurrentClient.request(
+          "account/rateLimits/read",
+          model === null ? {} : { model },
+          decodeAccountRateLimitsReadResult,
+        ),
+      ),
+    ),
+  );
+  const concurrentRuns = (await readJsonl<LogEntry>(log)).filter((entry) => entry.event === "usage");
+  assert.equal(concurrentRuns.length, 1, "concurrent reads on one token coalesce into one usage command");
+  assert.deepEqual(concurrentReadings[0]?.rateLimits, gemini, "coalesced default read returns the Gemini pool");
+  assert.deepEqual(
+    concurrentReadings[2]?.rateLimits,
+    thirdParty,
+    "coalesced third-party read returns the Claude and GPT pool",
+  );
 
   report.passed = true;
 } finally {

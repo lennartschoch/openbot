@@ -264,7 +264,6 @@ export function Switch<T extends ValidComponent = "div">(props: SwitchProps<T>):
 
 export interface SwitchFieldProps extends Omit<SwitchProps<"div">, "aria-label" | "children" | "class" | "id"> {
   class?: string;
-  switchClass?: string;
   id?: string;
   label: JSX.Element;
   description?: JSX.Element;
@@ -274,7 +273,7 @@ export function SwitchField(props: SwitchFieldProps): JSX.Element {
   const generatedId = `switch-field-${createUniqueId()}`;
   const switchId = () => props.id ?? generatedId;
   const descriptionId = () => `${switchId()}-description`;
-  const others = omit(props, "class", "switchClass", "id", "label", "description");
+  const others = omit(props, "class", "id", "label", "description");
 
   return (
     <div class={cx("ui-switch-field", props.class)}>
@@ -288,12 +287,7 @@ export function SwitchField(props: SwitchFieldProps): JSX.Element {
           </span>
         </Show>
       </span>
-      <Switch
-        id={switchId()}
-        class={props.switchClass}
-        aria-describedby={props.description ? descriptionId() : undefined}
-        {...others}
-      />
+      <Switch id={switchId()} aria-describedby={props.description ? descriptionId() : undefined} {...others} />
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import {
+  LOMASUB_OPEN_MODEL_DIRECTORY,
+  LOMASUB_OPEN_MODEL_FILES,
   PARAKEET_MODEL_DIRECTORY,
   PARAKEET_MODEL_FILES,
   PARAKEET_ULTRA_MODEL_DIRECTORY,
@@ -14,13 +16,24 @@ import {
   ZIPFORMER_THAI_MODEL_DIRECTORY,
   ZIPFORMER_THAI_MODEL_FILES,
 } from "@openbot/contracts/speech-models";
+import { TINYASR_MODEL_DIRECTORY } from "@openbot/contracts/tinyasr-models";
 import * as Device from "expo-device";
+import { useDictationLanguage } from "@/features/settings/model/dictation-language";
 import { createModelDownload, type ModelDownload } from "./model-download";
 import { speechNative } from "./speech-native";
+import { tinyAsrFiles, tinyAsrRecognizerFiles } from "./tinyasr-languages";
+import { useVoiceSettings } from "./voice-settings";
 
 const unload = async () => {
-  await speechNative?.unloadRecognizer?.();
+  await speechNative?.unloadRecognizer();
 };
+
+const tinyAsrModel = createModelDownload({
+  directory: TINYASR_MODEL_DIRECTORY,
+  files: tinyAsrFiles,
+  unload,
+  isUsable: (isStored) => tinyAsrRecognizerFiles(isStored) !== null,
+});
 
 const parakeetModel = createModelDownload({
   directory: PARAKEET_MODEL_DIRECTORY,
@@ -58,33 +71,38 @@ const zipformerThaiModel = createModelDownload({
   unload,
 });
 
+const lomasubOpenModel = createModelDownload({
+  directory: LOMASUB_OPEN_MODEL_DIRECTORY,
+  files: LOMASUB_OPEN_MODEL_FILES,
+  unload,
+});
+
 const senseVoiceModel = createModelDownload({
   directory: SENSE_VOICE_MODEL_DIRECTORY,
   files: SENSE_VOICE_MODEL_FILES,
   unload,
 });
 
-export const useParakeetModel = parakeetModel.useModel;
-export const useParakeetUnifiedModel = parakeetUnifiedModel.useModel;
-export const useQwenModel = qwenModel.useModel;
-export const useWhisperModel = whisperModel.useModel;
-
 export type LocalRecognition =
+  | "tinyasr"
   | "parakeet"
   | "parakeet-unified"
   | "qwen3-asr"
   | "whisper-turbo"
   | "parakeet-ultra"
   | "zipformer-thai"
+  | "lomasub-open"
   | "sense-voice";
 
 const MODELS: Record<LocalRecognition, ModelDownload> = {
+  tinyasr: tinyAsrModel,
   parakeet: parakeetModel,
   "parakeet-unified": parakeetUnifiedModel,
   "qwen3-asr": qwenModel,
   "whisper-turbo": whisperModel,
   "parakeet-ultra": parakeetUltraModel,
   "zipformer-thai": zipformerThaiModel,
+  "lomasub-open": lomasubOpenModel,
   "sense-voice": senseVoiceModel,
 };
 
@@ -95,21 +113,39 @@ export function localModelOf(engine: LocalRecognition): ModelDownload {
 }
 
 export function useLocalModelReady(engine: LocalRecognition): boolean {
-  return MODELS[engine].useModel((state) => state.phase === "ready");
+  return MODELS[engine].useModel((state) => state.usable);
 }
 
 export function checkRecognitionModels(): void {
   for (const model of Object.values(MODELS)) if (model.useModel.getState().phase === "unknown") model.check();
 }
 
+function followTinyAsrLanguages(): void {
+  const { phase } = tinyAsrModel.useModel.getState();
+  if (phase === "unknown") return;
+  tinyAsrModel.check();
+  const settings = useVoiceSettings.getState();
+  if (!settings.ready || !useDictationLanguage.getState().ready || settings.recognition !== "tinyasr") return;
+  const packMissing = tinyAsrModel.useModel.getState().phase === "missing" && tinyAsrModel.storedNames().length > 0;
+  if (packMissing) void tinyAsrModel.download();
+}
+
+useVoiceSettings.subscribe((state, before) => {
+  if (state.preferredLanguages !== before.preferredLanguages || state.ready !== before.ready) followTinyAsrLanguages();
+});
+useDictationLanguage.subscribe((state, before) => {
+  if (state.value !== before.value || state.ready !== before.ready) followTinyAsrLanguages();
+});
+
 const LOCAL_MODEL_MINIMUM_MEMORY_BYTES = 5 * 1024 ** 3;
 const WHISPER_MINIMUM_MEMORY_BYTES = 6 * 1024 ** 3;
 
-function loaderOf(engine: LocalRecognition) {
+function loaderOf(engine: Exclude<LocalRecognition, "tinyasr">) {
   switch (engine) {
     case "qwen3-asr":
       return speechNative?.loadQwenRecognizer;
     case "whisper-turbo":
+    case "lomasub-open":
       return speechNative?.loadWhisperRecognizer;
     case "zipformer-thai":
       return speechNative?.loadZipformerRecognizer;
@@ -120,16 +156,32 @@ function loaderOf(engine: LocalRecognition) {
   }
 }
 
-export const localRecognitionInBinary = (engine: LocalRecognition): boolean => typeof loaderOf(engine) === "function";
-
 export function localRecognitionSupported(engine: LocalRecognition): boolean {
-  if (!localRecognitionInBinary(engine)) return false;
+  if (!speechNative) return false;
+  if (engine === "tinyasr") return speechNative.loadTinyAsrRecognizer !== undefined;
   const minimum = engine === "whisper-turbo" ? WHISPER_MINIMUM_MEMORY_BYTES : LOCAL_MODEL_MINIMUM_MEMORY_BYTES;
   return Device.totalMemory === null || Device.totalMemory >= minimum;
 }
 
 export async function loadLocalRecognizer(engine: LocalRecognition, threads: number): Promise<void> {
   const directory = localModelOf(engine).uri();
+  if (engine === "tinyasr") {
+    if (!directory || !speechNative?.loadTinyAsrRecognizer) throw new Error("The model is not downloaded.");
+    const stored = tinyAsrModel.storedNames();
+    const files = tinyAsrRecognizerFiles((name) => stored.includes(name));
+    if (!files) throw new Error("The model is not downloaded.");
+    const { codes, packs, paragraphs, languageDetector, speechDetector } = files;
+    await speechNative.loadTinyAsrRecognizer(
+      directory,
+      codes,
+      packs,
+      paragraphs,
+      languageDetector,
+      speechDetector,
+      threads,
+    );
+    return;
+  }
   const load = loaderOf(engine);
   if (!directory || !load) throw new Error("The model is not downloaded.");
   await load.call(speechNative, directory, threads);

@@ -1,3 +1,4 @@
+import { browserSignInOnThisComputer } from "@openbot/contracts/agent-providers";
 import {
   type AgentProviderId,
   type AgentStatus,
@@ -140,12 +141,18 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     method: ProviderSignInMethod | null,
     opener: ProviderCodeLoginOpener | null,
   ): Promise<void> {
-    if (method === "browser") return connectInBrowser(provider, opener);
-    if (method === "use-app") setUseApp({ provider, opener });
+    if (method === "browser" && browserSignInHere(provider)) return connectInBrowser(provider, opener);
+    if (method === "browser") void startProviderCodeLogin(provider, "code", opener);
+    else if (method === "use-app") setUseApp({ provider, opener });
     else if (method === "address") openAddressPaste(provider, opener);
     else if (method === "relay" || method === "host-page" || method === "code")
       void startProviderCodeLogin(provider, method, opener);
     return Promise.resolve();
+  }
+
+  function browserSignInHere(provider: AgentProviderId): boolean {
+    const place = options.place();
+    return place?.kind !== "computer" || browserSignInOnThisComputer(provider, place.platform);
   }
 
   function connectInBrowser(provider: AgentProviderId, opener: ProviderCodeLoginOpener | null): Promise<void> {
@@ -183,7 +190,15 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     codeLoginAccountId = undefined;
     setCodeLoginOpener(opener);
     setCodeLoginProvider(provider);
-    setCodeLoginState({ phase: "address" });
+    setCodeLoginState({ phase: "address", codeSignIn: route(provider).codeFromAddressPaste === true });
+  }
+
+  function signInWithCodeInstead(): void {
+    const provider = codeLoginProvider();
+    const state = codeLoginState();
+    if (!provider || state.phase !== "address" || !state.codeSignIn) return;
+    options.analytics?.drop(provider);
+    void startProviderCodeLogin(provider, "code", codeLoginOpener());
   }
 
   async function pasteBrowserAddress(provider: AgentProviderId, address: string): Promise<void> {
@@ -347,6 +362,11 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     }
   }
 
+  function endWithResult(provider: AgentProviderId, result: { error: string | null }): void {
+    if (result.error) endProviderCodeLogin(provider, { kind: "failed", message: result.error });
+    else endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
+  }
+
   async function followAccountCodeSignIn(
     provider: AgentProviderId,
     accountCode: ProviderAccountCodeTarget,
@@ -361,8 +381,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        else endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
+        endWithResult(provider, status.result);
         return;
       }
       await waitForNextPoll();
@@ -382,11 +401,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) {
-          endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        } else {
-          endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
-        }
+        endWithResult(provider, status.result);
         return;
       }
       const state = codeLoginState();
@@ -422,11 +437,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) {
-          endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        } else {
-          endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
-        }
+        endWithResult(provider, status.result);
         return;
       }
       const state = codeLoginState();
@@ -549,21 +560,17 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
         : { action: { label, onClick: () => void startProviderCodeLogin(provider, method, opener, accountId) } };
     if (outcome.kind === "expired") {
       actionToast.warning(t("app.provider.codeExpired", { name }), {
-        ...{
-          description: t("app.provider.codeExpiredDescription"),
-          ...retry(t("app.provider.newCode")),
-        },
+        description: t("app.provider.codeExpiredDescription"),
+        ...retry(t("app.provider.newCode")),
         report: { operation: "provider", source: "action", cause_code: "unknown" },
       });
       return;
     }
     actionToast.error(t("app.provider.connectFailed", { name }), {
-      ...{
-        description: sourceText(outcome.message),
-        ...(download && notDownloaded(outcome.message)
-          ? { action: { label: t("common.download"), onClick: () => void download(provider).catch(() => undefined) } }
-          : retry(t("common.tryAgain"))),
-      },
+      description: sourceText(outcome.message),
+      ...(download && notDownloaded(outcome.message)
+        ? { action: { label: t("common.download"), onClick: () => void download(provider).catch(() => undefined) } }
+        : retry(t("common.tryAgain"))),
       report: { operation: "provider", source: "action", cause_code: "unknown" },
     });
   }
@@ -619,6 +626,16 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     return addressWhileSigningIn && signingIn(provider) && !codeLoginRuns(provider) ? "address" : alternative;
   };
 
+  const placeServerId = () => {
+    const place = options.place();
+    return place && place.kind !== "computer" ? place.server?.id : undefined;
+  };
+  const cancelWaitingSignIn = async (provider: AgentProviderId): Promise<void> => {
+    const serverId = placeServerId();
+    const status = await options.target().cancel(provider);
+    if (placeServerId() === serverId) flush(() => options.applyStatus(status));
+  };
+
   return {
     connectKind: (provider) => {
       const connect = route(provider).connect;
@@ -629,6 +646,11 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       const alternative = alternativeMethod(provider);
       if (alternative === "code") return "code";
       return alternative === "address" || alternative === "relay" ? "address" : null;
+    },
+    cancelWaiting: (provider) => {
+      const { connect, alternative } = route(provider);
+      const cancellable = connect === "code" || alternative === "code";
+      return cancellable && codeLoginProvider() !== provider ? () => cancelWaitingSignIn(provider) : null;
     },
     provider: codeLoginProvider,
     state: codeLoginState,
@@ -646,6 +668,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     closeUseApp: () => setUseApp(null),
     openAppDownload: options.openAppDownload,
     submit: (code) => void submitProviderCodeLogin(code),
+    signInWithCodeInstead,
     cancel: cancelProviderCodeLogin,
     openVerificationUrl: options.openVerificationUrl,
     openRelayPage: () => {

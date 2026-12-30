@@ -66,6 +66,24 @@ export function releasedDatabaseCases(): readonly ReleasedDatabaseCase[] {
   });
 }
 
+const SchemaHistory = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.NullOr(Schema.String)));
+
+export function schemaVersionsThatChange(range: {
+  readonly tables: readonly string[];
+  readonly from: number;
+  readonly through: number;
+}): readonly number[] {
+  const history = Schema.decodeUnknownSync(SchemaHistory)(
+    JSON.parse(readFileSync(join(import.meta.dirname, "openbot-database-schema-history.json"), "utf8")),
+  );
+  const changedAt = (table: string): number[] =>
+    Object.entries(history).flatMap(([version, objects]) => (`table ${table}` in objects ? [Number(version)] : []));
+  const unknown = range.tables.filter((table) => changedAt(table).length === 0);
+  if (unknown.length > 0) throw new Error(`No schema version has the table ${unknown.join(", ")}.`);
+  const changes = range.tables.flatMap(changedAt).filter((version) => version > range.from && version < range.through);
+  return [...new Set([range.from, ...changes, range.through])].sort((left, right) => left - right);
+}
+
 export function openHarnessDatabase(path = ":memory:"): DatabaseSync {
   const db = new DatabaseSync(path);
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
@@ -121,6 +139,18 @@ const ROW_VALUES: Record<string, { readonly count: number; readonly values: (row
   projection_thread_activities: {
     count: 2,
     values: (row) => (row === 0 ? { activity_type: "conversation.mailbox-reconciled", last_event_sequence: 1 } : {}),
+  },
+  projection_thread_messages: {
+    count: 3,
+    values: (row) =>
+      row === 2
+        ? {
+            thread_id: "thread_id-0",
+            turn_id: "turn-joined",
+            author: "user",
+            message_json: JSON.stringify({ id: "message_id-2", text: "Joined", steered: true }),
+          }
+        : {},
   },
   projection_provider_sessions: { count: 2, values: (row) => (row === 0 ? { state: "active" } : {}) },
   projection_mcp_servers: { count: 2, values: (row) => (row === 0 ? { name: "Computer_Use" } : {}) },
@@ -222,6 +252,8 @@ interface ColumnConstraint {
   enumValues?: readonly SQLInputValue[];
   exactLength?: number;
   maxLength?: number;
+  minNumber?: number;
+  maxNumber?: number;
   json?: boolean;
 }
 
@@ -259,6 +291,22 @@ function readColumnConstraints(sql: string): Map<string, ColumnConstraint> {
     for (const [, name = "", length = ""] of sql.matchAll(new RegExp(pattern, "giu")))
       of(name).maxLength = Number(length);
   }
+  for (const [, name = "", min = "", max = ""] of sql.matchAll(
+    new RegExp(String.raw`(?<!\w)${IDENTIFIER}\s+BETWEEN\s+(-?\d+)\s+AND\s+(-?\d+)`, "giu"),
+  )) {
+    of(name).minNumber = Number(min);
+    of(name).maxNumber = Number(max);
+  }
+  for (const [, name = "", bound = ""] of sql.matchAll(
+    new RegExp(String.raw`(?<!\w)${IDENTIFIER}\s*>=\s*(-?\d+)`, "giu"),
+  )) {
+    of(name).minNumber = Number(bound);
+  }
+  for (const [, name = "", bound = ""] of sql.matchAll(
+    new RegExp(String.raw`(?<!\w)${IDENTIFIER}\s*<=\s*(-?\d+)`, "giu"),
+  )) {
+    of(name).maxNumber = Number(bound);
+  }
   for (const [, name = ""] of sql.matchAll(new RegExp(String.raw`json_valid\(\s*${IDENTIFIER}\s*\)`, "giu"))) {
     of(name).json = true;
   }
@@ -277,7 +325,7 @@ function genericValue(
   if (constraint?.enumValues?.length) {
     return constraint.enumValues[(row + enumShift) % constraint.enumValues.length] ?? null;
   }
-  if (type.includes("INT")) return row + 1;
+  if (type.includes("INT")) return integerInRange(row + 1, row, constraint);
   if (/REAL|FLOA|DOUB/u.test(type)) return row + 0.5;
   if (type.includes("BLOB")) return new Uint8Array([row, 0xff, 0x00]);
   if (constraint?.json || name.endsWith("_json")) {
@@ -292,6 +340,12 @@ function genericValue(
     return fitLength(name, row, constraint.maxLength, false);
   }
   return base;
+}
+
+function integerInRange(value: number, row: number, constraint: ColumnConstraint | undefined): number {
+  const { minNumber, maxNumber } = constraint ?? {};
+  const raised = minNumber !== undefined && value < minNumber ? minNumber + row : value;
+  return maxNumber !== undefined && raised > maxNumber ? maxNumber : raised;
 }
 
 function fitLength(name: string, row: number, length: number, exact: boolean): string {
@@ -572,6 +626,20 @@ const ROW_CHANGES: Record<number, RowChange> = {
     });
     const { idempotency: _removed, ...rest } = parsed;
     mailboxRow.metadata_json = JSON.stringify(rest);
+  },
+  92: (tables) => {
+    const messages = tables.get("projection_thread_messages");
+    const joined = messages?.rows.find((row) => row.turn_id === "turn-joined");
+    if (!joined || !messages?.columns.includes("group_id")) return;
+    Object.assign(joined, {
+      group_start: joined.created_at,
+      group_first: joined.ordinal,
+      group_id: "turn:turn-joined#1",
+      turn_rank: 4,
+    });
+    const changes = tables.get("sync_message_changes")?.rows;
+    const change = changes?.find((row) => row.owner_id === joined.thread_id && row.message_id === joined.message_id);
+    if (change) change.sequence = Math.max(...(changes ?? []).map((row) => Number(row.sequence))) + 1;
   },
 };
 

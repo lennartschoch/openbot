@@ -7,6 +7,7 @@ import { createOpenBotLogger } from "@openbot/logging";
 import { type Browser, type CDPSession, chromium, type Page } from "playwright-core";
 import { type Spread, spread } from "./dev-automation/bench-stats";
 import { startRenderRecording } from "./dev-automation/render-metrics";
+import { argument as option } from "./script-arguments";
 
 const logger = createOpenBotLogger("long-transcript-perf-e2e");
 const ROOT = resolve(import.meta.dirname, "..");
@@ -19,10 +20,6 @@ const WHEEL_PIXELS = 500;
 const HISTORY_WHEEL_PIXELS = 1500;
 const QUIET_ROUNDS = 4;
 
-function option(name: string): string | undefined {
-  return process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-}
-
 const storybook = option("storybook")?.replace(/\/$/, "");
 assert.ok(storybook, "Pass --storybook=<url> with the URL that `bun run storybook` reports.");
 const sizes = (option("messages") ?? "160,1000,5000").split(",").map(Number);
@@ -33,7 +30,7 @@ assert.ok(
 const runs = Number(option("runs") ?? "3");
 assert.ok(Number.isInteger(runs) && runs >= 1, "--runs takes a whole number, 1 or more.");
 const content = option("content") ?? "rich";
-assert.ok(content === "rich" || content === "plain", "--content takes rich or plain.");
+assert.ok(content === "rich" || content === "plain" || content === "steps", "--content takes rich, plain or steps.");
 const cpuSlowdown = Number(option("cpu") ?? "1");
 assert.ok(Number.isFinite(cpuSlowdown) && cpuSlowdown >= 1, "--cpu takes a slowdown factor, 1 or more.");
 const outName = option("out") ?? "long-transcript-perf";

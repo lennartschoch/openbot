@@ -1,8 +1,9 @@
+import { githubConnectorAccountsState } from "@openbot/contracts/ipc";
 import { useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { useState } from "react";
 import { View } from "react-native";
-import { ServerLoadFailedView } from "@/features/servers/components/server-load-failed-view";
+import { ServerQueryState } from "@/features/servers/components/server-query-state";
 import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import { useServerUnavailableCause } from "@/features/servers/model/server-unavailable-cause";
 import { useGitHubRepositories, useServerConnectors } from "@/features/servers/model/use-server-connectors";
@@ -20,7 +21,8 @@ export function ServerGitHubRepositoriesScreen() {
   const { t, errorMessage } = useText();
   const { serverId } = useLocalSearchParams<{ serverId: string }>();
   const { connectors, github } = useServerConnectors(serverId, null);
-  const repositories = useGitHubRepositories(serverId, connectors && github.data?.state === "connected");
+  const reachable = github.data ? githubConnectorAccountsState(github.data) === "connected" : false;
+  const repositories = useGitHubRepositories(serverId, connectors && reachable);
   const [search, setSearch] = useState("");
   const cause = useServerUnavailableCause(serverId, (checks) => checks.canManageConnectors(serverId));
   const list = repositories.data;
@@ -35,20 +37,15 @@ export function ServerGitHubRepositoriesScreen() {
   if (!list)
     return (
       <SettingsContent>
-        {repositories.isError ? (
-          <ServerLoadFailedView
-            title={t("mobile.server.connectors.github.repositoriesFailed")}
-            error={repositories.error}
-            retrying={repositories.isFetching}
-            onRetry={() => void repositories.refetch()}
-          />
-        ) : (
-          <SettingsNote>
-            {github.data && github.data.state !== "connected"
+        <ServerQueryState
+          title={t("mobile.server.connectors.github.repositoriesFailed")}
+          loading={
+            github.data && github.data.state !== "connected"
               ? t("mobile.server.connectors.unavailable")
-              : t("mobile.server.connectors.github.repositoriesLoading")}
-          </SettingsNote>
-        )}
+              : t("mobile.server.connectors.github.repositoriesLoading")
+          }
+          query={repositories}
+        />
       </SettingsContent>
     );
   const query = search.trim().toLowerCase();

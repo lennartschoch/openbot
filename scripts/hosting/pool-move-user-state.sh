@@ -6,6 +6,10 @@ HOME_DIR=/home/user
 MOUNT=$HOME_DIR/pool-move-e2e-mount
 RCLONE_RELEASE_TAG=v1.68.2
 
+user_ctl() {
+  runuser -u user -- env XDG_RUNTIME_DIR="/run/user/$(id -u user)" systemctl --user "$@"
+}
+
 seed() {
   [ "$#" -eq 1 ] && [[ $1 =~ ^[0-9a-f]{64}$ ]] || {
     echo "usage: $0 seed <marker>" >&2
@@ -47,12 +51,106 @@ chmod 0755 .local/bin/pool-move-e2e-boot
 } | crontab -
 .local/bin/pool-move-e2e-boot
 EOF
+  seed_user_units
+  seed_live_data
   for _ in $(seq 30); do
     [ "$(findmnt -n -o FSTYPE -M "$MOUNT" 2>/dev/null)" = fuse.rclone ] && return 0
     sleep 1
   done
   echo "rclone did not mount $MOUNT." >&2
   exit 1
+}
+
+seed_user_units() {
+  loginctl enable-linger user
+  systemctl start "user@$(id -u user).service"
+  runuser -u user -- bash -s <<'EOF'
+set -euo pipefail
+units=$HOME/.config/systemd/user
+mkdir -p "$units/timers.target.wants"
+rm -f "$HOME/pool-move-e2e-unit.log"
+cat >"$units/pool-move-e2e-loop.service" <<'UNIT'
+[Service]
+ExecStart=/bin/sh -c 'date +%%s >>%h/pool-move-e2e-unit.log; exec sleep infinity'
+Restart=always
+RestartSec=1
+UNIT
+cat >"$units/pool-move-e2e-tick.service" <<'UNIT'
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+UNIT
+cat >"$units/pool-move-e2e-tick.timer" <<'UNIT'
+[Timer]
+OnActiveSec=1d
+[Install]
+WantedBy=timers.target
+UNIT
+ln -sf ../pool-move-e2e-tick.timer "$units/timers.target.wants/pool-move-e2e-tick.timer"
+EOF
+  user_ctl daemon-reload
+  user_ctl start pool-move-e2e-tick.timer pool-move-e2e-loop.service
+}
+
+seed_live_data() {
+  runuser -u user -- bash -s <<'EOF'
+set -euo pipefail
+cd "$HOME"
+pkill -u "$(id -u)" -f pool-move-e2e-writer || true
+while pgrep -u "$(id -u)" -f pool-move-e2e-writer >/dev/null; do sleep 0.2; done
+rm -rf pool-move-e2e-live
+mkdir -p pool-move-e2e-live/large pool-move-e2e-live/small pool-move-e2e-live/changing
+for number in $(seq 30); do head -c 50000000 /dev/urandom >"pool-move-e2e-live/large/$number"; done
+head -c 20000000 /dev/urandom | split -b 1000 -a 5 - pool-move-e2e-live/small/
+(cd pool-move-e2e-live && find large small -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64) \
+  >pool-move-e2e-live/fixed.sha256
+cat >.local/bin/pool-move-e2e-writer <<'WRITER'
+#!/bin/bash
+cd "$HOME/pool-move-e2e-live/changing" || exit 1
+stopped=""
+trap 'stopped=1' TERM
+number=0
+while [ -z "$stopped" ]; do
+  number=$((number + 1))
+  echo "$number" >"file-$number"
+  echo "$number" >replaced.next && mv -f replaced.next replaced
+  mkdir "folder-$number" && echo "$number" >"folder-$number/inner"
+  [ "$number" -le 50 ] || rm -rf "file-$((number - 50))" "folder-$((number - 50))"
+  echo "$number $(date +%s)" >>log
+  sleep 0.2
+done
+echo stopped >>log
+WRITER
+chmod 0755 .local/bin/pool-move-e2e-writer
+setsid .local/bin/pool-move-e2e-writer </dev/null >/dev/null 2>&1 &
+EOF
+}
+
+live_fixed() {
+  local folder=$HOME_DIR/pool-move-e2e-live
+  [ "$(cd "$folder" && find large small -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)" = \
+    "$(cat "$folder/fixed.sha256")" ] && echo same || echo different
+}
+
+live_changing() {
+  local folder=$HOME_DIR/pool-move-e2e-live/changing last expected
+  [ "$(tail -n 1 "$folder/log")" = stopped ] || {
+    echo running
+    return
+  }
+  last=$(tail -n 2 "$folder/log" | sed -n '1s/ .*//p')
+  expected=$({
+    echo log
+    echo "replaced:$last"
+    for number in $(seq "$((last > 50 ? last - 49 : 1))" "$last"); do
+      echo "file-$number:$number"
+      echo "folder-$number/inner:$number"
+    done
+  } | sort)
+  [ "$(cd "$folder" && find . -type f | sed 's|^\./||' | while read -r file; do
+    if [ "$file" = log ]; then echo log; else echo "$file:$(cat "$file")"; fi
+  done | sort)" = "$expected" ] && [ "$(find "$folder" -mindepth 1 -type d | wc -l)" -eq "$((last > 50 ? 50 : last))" ] &&
+    echo "same $last" || echo "different $last"
 }
 
 value() {
@@ -73,6 +171,13 @@ probe() {
   echo "boots $(wc -l <"$HOME_DIR/pool-move-e2e-boot.log" 2>/dev/null || echo 0)"
   echo "crontab $(crontab -u user -l 2>/dev/null | grep -c '^@reboot .*pool-move-e2e-boot' || true)"
   echo "loop $(pgrep -u user -f pool-move-e2e-flush | wc -l)"
+  echo "linger $([ -e /var/lib/systemd/linger/user ] && echo yes || echo no)"
+  echo "user-service $(value user_ctl is-active pool-move-e2e-loop.service)"
+  echo "user-timer $(value user_ctl is-active pool-move-e2e-tick.timer)"
+  echo "unit-starts $(wc -l <"$HOME_DIR/pool-move-e2e-unit.log" 2>/dev/null || echo 0)"
+  echo "live-fixed $(value live_fixed)"
+  echo "live-changing $(value live_changing)"
+  echo "live-last-write $(value sed -n '/^[0-9]/h; ${x; s/.* //p;}' "$HOME_DIR/pool-move-e2e-live/changing/log")"
   local report=/var/lib/openbot-move-report
   [ -f "$report" ] || report=$report.checked
   echo "report $([ -f "$report" ] && tr '\n' ';' <"$report" || echo -)"

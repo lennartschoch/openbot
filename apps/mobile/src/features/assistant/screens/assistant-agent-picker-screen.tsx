@@ -1,8 +1,6 @@
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import AudioWaveform from "lucide-react-native/icons/audio-waveform";
-import Check from "lucide-react-native/icons/check";
 import { useState } from "react";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -18,6 +16,7 @@ import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-
 import { SheetFormField } from "@/shared/components/sheet-form-field";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
+import { AudioWaveform, Check } from "@/shared/ui/icons";
 import {
   type AssistantAgentTarget,
   saveAssistantDefaultAgent,

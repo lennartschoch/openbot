@@ -12,6 +12,7 @@ export function buildContentSecurityPolicy(
     ? ""
     : ` http://localhost:* ws://localhost:*${developmentSignalSource(developmentSignalUrl)}`;
   const developmentImageSources = packaged ? "" : " http://127.0.0.1:* http://localhost:*";
+  const developmentFrameSources = packaged ? "" : " http://*.openbot.localhost:*";
 
   return [
     "default-src 'self'",
@@ -20,10 +21,9 @@ export function buildContentSecurityPolicy(
     `img-src 'self' data: openbot-attachment: openbot-remote-attachment: openbot-avatar: openbot-remote-avatar: openbot-server-logo: openbot-remote-server-logo: https:${developmentImageSources}`,
     "font-src 'self' data:",
     "media-src 'self' blob: openbot-attachment: openbot-remote-attachment:",
-    // Fork: no analytics endpoint. The renderer cannot reach one even if a merge re-enables it.
     `connect-src 'self' openbot-attachment: openbot-remote-attachment: ${GEMINI_LIVE_ORIGIN} ws://127.0.0.1:* wss://*.openbot.run${selfHostedSignalSource}${developmentSources}`,
     "object-src 'none'",
-    "frame-src 'self' openbot-attachment: openbot-remote-attachment: openbot-visual: openbot-remote-visual: https://*.openbot.run http://127.0.0.1:* http://localhost:*",
+    `frame-src 'self' openbot-attachment: openbot-remote-attachment: openbot-visual: openbot-remote-visual: https://*.openbot.run https://*.openbot.site http://127.0.0.1:* http://localhost:*${developmentFrameSources}`,
     "base-uri 'none'",
   ].join("; ");
 }

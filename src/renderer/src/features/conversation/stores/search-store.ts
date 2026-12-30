@@ -1,6 +1,5 @@
 import type { AgentMessage } from "@openbot/ui/data";
-import { createEffect, createMemo, flush, onCleanup } from "solid-js";
-import { matchesShortcut } from "../../../keyboard-shortcut-preference";
+import { createEffect, createMemo, createSignal, flush, onCleanup } from "solid-js";
 import type { ChatSearchMatch } from "../chat-search";
 import { clearChatSearchHighlights, findChatSearchMatches, renderChatSearchHighlights } from "../chat-search";
 import type { ConversationProps } from "../conversation-types";
@@ -52,13 +51,18 @@ export function createSearchStore(deps: SearchStoreDeps) {
     });
   }
 
+  const [remoteSearchFailed, setRemoteSearchFailed] = createSignal(false);
+  const [remoteSearchAttempt, setRemoteSearchAttempt] = createSignal(0);
   const remoteQuery = createMemo(() => {
     if (!deps.chatSearchOpen() || !deps.props.onSearchMessages) return "";
     const query = deps.chatSearchQuery();
     return query.trim() ? query : "";
   });
 
-  createEffect(remoteQuery, (query) => {
+  const remoteSearch = createMemo(() => ({ query: remoteQuery(), attempt: remoteSearchAttempt() }));
+
+  createEffect(remoteSearch, ({ query }) => {
+    setRemoteSearchFailed(false);
     if (!query) return;
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -83,6 +87,7 @@ export function createSearchStore(deps: SearchStoreDeps) {
           deps.setChatSearchMessageIds([]);
           deps.setChatSearchTotal(0);
           deps.setActiveChatSearchIndex(-1);
+          setRemoteSearchFailed(true);
         });
     }, 150);
     return () => {
@@ -215,6 +220,10 @@ export function createSearchStore(deps: SearchStoreDeps) {
   }
 
   function moveChatSearch(direction: 1 | -1): void {
+    if (remoteSearchFailed()) {
+      setRemoteSearchAttempt((attempt) => attempt + 1);
+      return;
+    }
     const remoteIds = deps.chatSearchMessageIds();
     const total = deps.props.onSearchMessages ? remoteIds.length : deps.chatSearchMatches().length;
     if (total === 0) return;
@@ -232,22 +241,6 @@ export function createSearchStore(deps: SearchStoreDeps) {
     });
   }
 
-  function handleChatSearchShortcut(event: KeyboardEvent): void {
-    if (event.defaultPrevented) return;
-    const primaryModifier = event.metaKey || event.ctrlKey;
-    const key = event.key.toLocaleLowerCase();
-    if (matchesShortcut(event, "searchChat")) {
-      event.preventDefault();
-      event.stopPropagation();
-      openChatSearch();
-      return;
-    }
-    if (!deps.chatSearchOpen() || !primaryModifier || event.altKey || key !== "g") return;
-    event.preventDefault();
-    event.stopPropagation();
-    moveChatSearch(event.shiftKey ? -1 : 1);
-  }
-
   const setChatSearchInputElement = (element: HTMLInputElement) => {
     chatSearchInput = element;
   };
@@ -256,7 +249,7 @@ export function createSearchStore(deps: SearchStoreDeps) {
     openChatSearch,
     closeChatSearch,
     moveChatSearch,
-    handleChatSearchShortcut,
+    remoteSearchFailed,
     setChatSearchInputElement,
   };
 }

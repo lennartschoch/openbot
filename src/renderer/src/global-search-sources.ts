@@ -12,6 +12,8 @@ import { appPort } from "./app-port";
 import { useAgents } from "./features/agents/agents-context";
 import { useChannels } from "./features/channels/channels-context";
 import { globalSearchChannels } from "./features/channels/global-search-channels";
+import { useConnectors } from "./features/connectors/connectors-context";
+import { globalSearchConnectors } from "./features/connectors/global-search-connectors";
 import {
   activeServerHasProviderSettings,
   serverCanAdminister,
@@ -28,7 +30,14 @@ import { usePlatform } from "./platform";
 
 const FILE_SEARCH_LIMIT = 50;
 
-export function useGlobalSearchSources(open: () => boolean) {
+const MEMORY_SETTINGS = [
+  { capability: "agent-memory-limit-v1", id: "server:memory-limit", label: "server.settings.memoryLimit" },
+  { capability: "memory-review-v1", id: "server:memory-review", label: "server.settings.memoryReview" },
+  { capability: "agent-skill-limit-v1", id: "server:skill-limit", label: "server.settings.skillLimit" },
+  { capability: "skill-learning-v1", id: "server:skill-learning", label: "server.settings.skillLearning" },
+] as const;
+
+export function useGlobalSearchSources(open: () => boolean, proactivity: () => boolean) {
   const { t, sourceText } = useText();
   const platform = usePlatform();
   const channels = useChannels();
@@ -36,7 +45,8 @@ export function useGlobalSearchSources(open: () => boolean) {
   const { selectAgent, globalSearchOpener } = useNavigation();
   const { activeServer } = useServers();
   const { openServerSettings } = useServerSettings();
-  const { openAppSettings, setSkillsMarketplaceOpen } = useSettings();
+  const { openAppSettings, setPendingPluginConnect, setPendingPluginSlug, setSkillsMarketplaceOpen } = useSettings();
+  const connectors = useConnectors();
   const { openSchedule } = useUsage();
   const [routines, setRoutines] = createSignal<GlobalSearchRoutine[]>([]);
   const [routinesLoading, setRoutinesLoading] = createSignal(false);
@@ -111,7 +121,11 @@ export function useGlobalSearchSources(open: () => boolean) {
   const actions = createMemo<GlobalSearchAction[]>(
     () => {
       const server = activeServer();
-      const settingsWindow = { platform: platform.appInfo()?.platform, chatWindow: platform.secondaryWindow };
+      const settingsWindow = {
+        platform: platform.appInfo()?.platform,
+        chatWindow: platform.secondaryWindow,
+        proactivity: proactivity(),
+      };
       const list: GlobalSearchAction[] = [
         {
           id: "new-agent",
@@ -140,6 +154,13 @@ export function useGlobalSearchSources(open: () => boolean) {
         icon: Store,
         run: () => setSkillsMarketplaceOpen(true),
       });
+      list.push(
+        ...globalSearchConnectors(connectors.active, t, (appId) => {
+          setPendingPluginConnect(false);
+          setPendingPluginSlug(appId);
+          setSkillsMarketplaceOpen(true);
+        }),
+      );
       if (server) {
         list.push({
           id: "schedule",
@@ -179,41 +200,18 @@ export function useGlobalSearchSources(open: () => boolean) {
             run: () => openServerSettings(server.id, globalSearchOpener(), "members"),
           },
         );
-        if (
-          serverCanAdminister(server, "agent-memory-limit-v1") &&
-          (server.kind === "local" || server.state === "online")
-        ) {
-          list.push({
-            id: "server:memory-limit",
-            label: t("server.settings.memoryLimit"),
-            detail: server.name,
-            group: "settings",
-            icon: BookMarked,
-            run: () => openServerSettings(server.id, globalSearchOpener(), "memory"),
-          });
-        }
-        if (serverCanAdminister(server, "memory-review-v1") && (server.kind === "local" || server.state === "online")) {
-          list.push({
-            id: "server:memory-review",
-            label: t("server.settings.memoryReview"),
-            detail: server.name,
-            group: "settings",
-            icon: BookMarked,
-            run: () => openServerSettings(server.id, globalSearchOpener(), "memory"),
-          });
-        }
-        if (
-          serverCanAdminister(server, "skill-learning-v1") &&
-          (server.kind === "local" || server.state === "online")
-        ) {
-          list.push({
-            id: "server:skill-learning",
-            label: t("server.settings.skillLearning"),
-            detail: server.name,
-            group: "settings",
-            icon: BookMarked,
-            run: () => openServerSettings(server.id, globalSearchOpener(), "memory"),
-          });
+        if (server.kind === "local" || server.state === "online") {
+          for (const { capability, id, label } of MEMORY_SETTINGS) {
+            if (!serverCanAdminister(server, capability)) continue;
+            list.push({
+              id,
+              label: t(label),
+              detail: server.name,
+              group: "settings",
+              icon: BookMarked,
+              run: () => openServerSettings(server.id, globalSearchOpener(), "memory"),
+            });
+          }
         }
         if (serverHasAgentDefaults(server)) {
           list.push({

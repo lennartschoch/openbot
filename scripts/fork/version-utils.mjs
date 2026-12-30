@@ -1,6 +1,5 @@
 const baseVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const forkVersionPattern =
-  /^(?<base>\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)-fork\.(?<build>\d+)$/;
+const forkVersionPattern = /^(?<base>\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)-fork\.(?<build>\d+)$/;
 
 const stableTagPattern = /^v\d+\.\d+\.\d+$/;
 const upstreamReleaseTagPattern = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
@@ -12,9 +11,7 @@ export function isBaseVersion(value) {
 
 export function formatForkVersion(baseVersion, buildNumber) {
   if (!isBaseVersion(baseVersion)) {
-    throw new Error(
-      `Unsupported base version "${baseVersion}". Expected semver like 0.13.0 or 0.13.0-beta.1.`,
-    );
+    throw new Error(`Unsupported base version "${baseVersion}". Expected semver like 0.13.0 or 0.13.0-beta.1.`);
   }
   if (!Number.isInteger(buildNumber) || buildNumber < 1) {
     throw new Error(`Invalid fork build number: ${buildNumber}`);

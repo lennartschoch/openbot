@@ -8,16 +8,19 @@ import { SettingsRow, SettingsSection } from "@/features/settings/components/set
 import type { MobileAgent } from "@/features/workspace/context/mobile-workspace-context";
 import { useText } from "@/shared/lib/text";
 import { lineDirectionStyle } from "@/shared/lib/text-direction";
-import type { AwaitingReply, AwaitingReplyState } from "../model/awaiting-replies";
+import { UsersRound } from "@/shared/ui/icons";
+import { type AwaitingReply, type AwaitingReplyState, awaitingRepliesEnded } from "../model/awaiting-replies";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 
 const AVATAR_SIZE = 28;
+const CHANNEL_GLYPH_SIZE = 16;
 
 const STATE_KEYS = {
   asked: "mobile.chat.queue.replyState.asked",
   working: "mobile.chat.queue.replyState.working",
   replied: "mobile.chat.queue.replyState.replied",
   failed: "mobile.chat.queue.replyState.failed",
+  interrupted: "mobile.chat.queue.replyState.interrupted",
 } as const satisfies Record<AwaitingReplyState, MobileTextKey>;
 
 export function AwaitingRepliesSection({
@@ -27,6 +30,7 @@ export function AwaitingRepliesSection({
   onHide,
   onOpenReply,
   onOpenAgent,
+  onOpenChannel,
 }: {
   rows: readonly AwaitingReply[];
   agents: readonly MobileAgent[];
@@ -34,12 +38,14 @@ export function AwaitingRepliesSection({
   onHide: () => void;
   onOpenReply: ((deliveryId: string) => void) | undefined;
   onOpenAgent: (agentId: string) => void;
+  onOpenChannel: (channelId: string) => void;
 }) {
   const { t, sourceText } = useText();
   const [secondaryColor, primaryColor] = useCSSVariable(["--openbot-text-grouped-secondary", "--openbot-text-primary"]);
   const secondary = String(secondaryColor);
   if (rows.length === 0) return null;
   const pending = rows.some((row) => row.state === "asked" || row.state === "working");
+  const replied = rows.some((row) => row.state === "replied");
   const name = self?.name ?? t("mobile.chat.queue.replyAgentFallback");
   const agentName = (agentId: string) =>
     agents.find((candidate) => candidate.id === agentId)?.name ?? t("mobile.chat.queue.replyAgentFallback");
@@ -50,22 +56,35 @@ export function AwaitingRepliesSection({
         title={
           needsYou
             ? t("mobile.chat.queue.repliesNeedsYou", { name: agentName(needsYou.agentId) })
-            : t("mobile.chat.queue.repliesTitle")
+            : awaitingRepliesEnded(rows)
+              ? t("mobile.chat.queue.repliesEnded")
+              : t("mobile.chat.queue.repliesTitle")
         }
         footer={
           pending
             ? t("mobile.chat.queue.repliesWaitForAll", { name })
-            : t("mobile.chat.queue.repliesReadNext", { name })
+            : replied
+              ? t("mobile.chat.queue.repliesReadNext", { name })
+              : null
         }
       >
         {rows.map((row) => {
-          const agent = agents.find((candidate) => candidate.id === row.agentId);
           const deliveryId = row.deliveryId;
           const wait = row.wait;
+          const channel = row.channel;
+          const workers = (channel?.agentIds ?? [row.agentId]).flatMap(
+            (id) => agents.find((candidate) => candidate.id === id) ?? [],
+          );
+          const agent = workers[0];
+          const preview = channel ? workers.map((worker) => worker.name).join(", ") : row.preview;
           return (
             <SettingsRow
               key={row.id}
-              {...(deliveryId && onOpenReply ? { onPress: () => onOpenReply(deliveryId) } : {})}
+              {...(channel
+                ? { onPress: () => onOpenChannel(channel.id) }
+                : deliveryId && onOpenReply
+                  ? { onPress: () => onOpenReply(deliveryId) }
+                  : {})}
               leading={
                 agent ? (
                   <BloubAvatarThumbnail
@@ -77,7 +96,12 @@ export function AwaitingRepliesSection({
                     size={AVATAR_SIZE}
                   />
                 ) : (
-                  <View className="rounded-full bg-control" style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }} />
+                  <View
+                    className="items-center justify-center rounded-full bg-control"
+                    style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
+                  >
+                    {channel ? <UsersRound color={secondary} size={CHANNEL_GLYPH_SIZE} /> : null}
+                  </View>
                 )
               }
               trailing={
@@ -100,14 +124,18 @@ export function AwaitingRepliesSection({
                 ) : (
                   <Typography
                     type="body-sm"
-                    className={row.state === "failed" ? "text-danger-text" : "text-grouped-secondary"}
+                    className={
+                      row.state === "failed" || row.state === "interrupted"
+                        ? "text-danger-text"
+                        : "text-grouped-secondary"
+                    }
                   >
                     {t(STATE_KEYS[row.state])}
                   </Typography>
                 )
               }
             >
-              <Typography>{agentName(row.agentId)}</Typography>
+              <Typography>{channel ? channel.name : (row.threadTitle ?? agentName(row.agentId))}</Typography>
               {wait ? (
                 <Typography type="body-sm" className="text-warning-text">
                   {t(AGENT_WAIT_STATE[wait.reason])}
@@ -117,14 +145,14 @@ export function AwaitingRepliesSection({
                 <Typography.Paragraph type="body-sm" numberOfLines={1} className="text-grouped-secondary">
                   {sourceText(wait.detail)}
                 </Typography.Paragraph>
-              ) : row.preview ? (
+              ) : preview ? (
                 <Typography.Paragraph
                   type="body-sm"
                   numberOfLines={2}
                   className="text-grouped-secondary"
-                  style={lineDirectionStyle(row.preview)}
+                  style={lineDirectionStyle(preview)}
                 >
-                  {row.preview}
+                  {preview}
                 </Typography.Paragraph>
               ) : null}
             </SettingsRow>

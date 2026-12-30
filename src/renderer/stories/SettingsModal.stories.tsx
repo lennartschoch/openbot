@@ -17,9 +17,8 @@ import type { CodexLiveAccess } from "../src/features/speech/codex-live-access";
 import { LayoutProvider } from "../src/layout";
 import { PlatformProvider } from "../src/platform";
 import { STORY_AGENTS, STORY_SERVERS } from "../src/preview/fixtures";
-import { createMockBilling } from "../src/preview/mock-billing";
+import { createMockOpenBot } from "../src/preview/mock-openbot";
 import type { MockVoiceOptions } from "../src/preview/mock-voice";
-import { createMockOpenBot } from "./mock-openbot";
 import { SettingsPageStory } from "./settings-page-story";
 import { previewStorySoundSettings } from "./sound-feedback-fixture";
 
@@ -27,6 +26,7 @@ const storyGeneralSettings: GeneralSettingsValue = {
   ...DEFAULT_GENERAL_SETTINGS,
   launchAtLogin: true,
   keepRunningInBackground: false,
+  showInDock: true,
   keepAwake: false,
   keepAwakeOnBattery: false,
   quitGuard: "working",
@@ -52,7 +52,7 @@ const storyUpdateStatus: UpdateStatus = {
 function storyInitialUpdateStatus(props: {
   scheduledRestart?: UpdateStatus["scheduledRestart"];
   stagedVersion?: string;
-  notInstalled?: boolean;
+  notInstalled?: "once" | "again";
 }): UpdateStatus {
   if (props.notInstalled)
     return {
@@ -60,7 +60,9 @@ function storyInitialUpdateStatus(props: {
       phase: "ready",
       availableVersion: "0.3.0",
       progress: 100,
-      message: sourceText("error.update.notInstalled"),
+      message: sourceText(
+        props.notInstalled === "again" ? "error.update.notInstalledAgain" : "error.update.notInstalled",
+      ),
     };
   if (props.scheduledRestart)
     return {
@@ -93,13 +95,13 @@ function SettingsModalStory(props: {
   openTab?: SettingsTab;
   scheduledRestart?: UpdateStatus["scheduledRestart"];
   stagedVersion?: string;
-  notInstalled?: boolean;
+  notInstalled?: "once" | "again";
   voice?: MockVoiceOptions;
   codexLiveAccess?: CodexLiveAccess;
   agentDock?: boolean;
+  telemetryOff?: boolean;
 }) {
   const previousApi = window.openbot;
-  const billingApi = createMockBilling();
   const mock = createMockOpenBot(props.voice);
   window.openbot = mock.api;
   onCleanup(() => {
@@ -116,6 +118,7 @@ function SettingsModalStory(props: {
   };
   const [open, setOpen] = createSignal(props.initialOpen);
   const [value, setValue] = createSignal({ ...storyGeneralSettings });
+  const [telemetryOff, setTelemetryOff] = createSignal(props.telemetryOff === true);
   const [updateStatus, setUpdateStatus] = createSignal<UpdateStatus>(storyInitialUpdateStatus(props));
   const [account, setAccount] = createSignal<CentralAuthUser>({ ...storyAccount });
   const [servers, setServers] = createSignal<readonly ServerSummary[]>(STORY_SERVERS);
@@ -204,6 +207,13 @@ function SettingsModalStory(props: {
               openTab={props.openTab}
               codexLiveAccess={props.codexLiveAccess}
               onConnectCodex={() => setOpen(false)}
+              onRestartWhenIdle={async () => undefined}
+              telemetry={{
+                off: telemetryOff(),
+                setOff: async (off) => {
+                  setTelemetryOff(off);
+                },
+              }}
               open={open()}
               value={value()}
               onValueChange={(next) => {
@@ -249,7 +259,7 @@ function SettingsModalStory(props: {
               onGetRemoteNetworkRoute={mock.api.getRemoteNetworkRoute}
               onSetRemoteNetworkRoute={(route) => mock.api.setRemoteNetworkRoute({ route })}
               onUpdateAction={runUpdateAction}
-              billingApi={billingApi}
+              billingApi={mock.api.billing}
               referralApi={mock.api.referral}
               hostedServersApi={props.hostedServers ? hostedServersApi : undefined}
               onAddHostedServer={props.hostedServers ? fn() : undefined}
@@ -265,24 +275,6 @@ function SettingsModalStory(props: {
 
 const meta = {
   title: "Settings/SettingsModal",
-  component: SettingsModal,
-  args: {
-    open: false,
-    value: storyGeneralSettings,
-    onValueChange: fn(),
-    appInfo: storyAppInfo,
-    updateStatus: storyUpdateStatus,
-    onUpdateAction: fn(async () => undefined),
-    account: storyAccount,
-    onUpdateAccountName: fn(async () => undefined),
-    onUpdateAccountAvatar: fn(async () => undefined),
-    onSetChatColor: fn(async () => undefined),
-    onCreateMobileConnect: fn(async () => ({
-      qrData:
-        "openbot://mobile-connect?api=https%3A%2F%2Fapi.openbot.run&ticket=storybook-mobile-ticket_1234567890abcdef",
-      expiresAt: Date.now() + 120_000,
-    })),
-  },
   parameters: {
     layout: "fullscreen",
     a11y: { test: "error" },
@@ -303,7 +295,7 @@ const meta = {
       },
     },
   },
-} satisfies Meta<typeof SettingsModal>;
+} satisfies Meta;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -314,7 +306,7 @@ export const Open: Story = {
 
 export const Narrow: Story = {
   render: () => <SettingsModalStory initialOpen />,
-  parameters: { viewport: { defaultViewport: "settingsNarrow" } },
+  globals: { viewport: "settingsNarrow" },
 };
 
 export const Profile: Story = {
@@ -460,7 +452,15 @@ export const StagedRollout: Story = {
 };
 
 export const UpdateNotInstalled: Story = {
-  render: () => <SettingsModalStory initialOpen initialTab="updates" notInstalled />,
+  render: () => <SettingsModalStory initialOpen initialTab="updates" notInstalled="once" />,
+};
+
+export const UpdateNotInstalledAgain: Story = {
+  render: () => <SettingsModalStory initialOpen initialTab="updates" notInstalled="again" />,
+};
+
+export const TelemetryOff: Story = {
+  render: () => <SettingsModalStory initialOpen telemetryOff />,
 };
 
 export const Interactive: Story = {

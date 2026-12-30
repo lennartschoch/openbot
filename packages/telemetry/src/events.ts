@@ -69,7 +69,7 @@ const FailureProperties = Schema.Struct({
   failure_code: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.Literals(AGENT_PROVIDERS)),
   model: Schema.optional(Schema.String),
-  origin: Schema.optional(Schema.Literals(["user", "routine", "agent", "unknown"])),
+  origin: Schema.optional(Schema.Literals(["user", "greeting", "routine", "agent", "unknown"])),
 });
 export type FailureProperties = typeof FailureProperties.Type;
 export const Report = Schema.Struct({
@@ -86,20 +86,26 @@ export const Report = Schema.Struct({
 export type Report = typeof Report.Type;
 export type ReportContext = Pick<Report, "surface" | "app_version" | "platform" | "event_schema_version">;
 
+const decodeFailureProperties = Schema.decodeUnknownOption(FailureProperties);
+const decodeReport = Schema.decodeUnknownOption(Report);
+
 export const ANALYTICS_GENERATIONS = {
-  desktop_host: 28,
-  desktop: 16,
-  web: 4,
-  mobile: 9,
+  desktop_host: 35,
+  desktop: 20,
+  web: 8,
+  mobile: 10,
 } as const satisfies Record<Report["surface"], number>;
 
 const FAILURE_CODES = new Set([
   "unknown",
   "agent_event_failed",
   "context_compaction_failed",
+  "delivery_reconcile_failed",
   "delivery_start_failed",
   "delivery_turn_association_failed",
+  "host_memory_low",
   "interrupt_failed",
+  "mcp_server_not_started",
   "memory_commit_failed",
   "provider_history_backfill_pending",
   "provider_metadata_refresh_failed",
@@ -107,21 +113,21 @@ const FAILURE_CODES = new Set([
   "routine_delivery_recovery_failed",
   "routine_scheduler_failed",
   "server_request_failed",
+  "turn_completion_failed",
+  "usage_collection_failed",
   "operation_failed",
   ...AGENT_PROVIDERS.flatMap((provider) =>
     ["diagnostic", "exited", "start_failed"].map((kind) => `${provider}_${kind}`),
   ),
 ]);
 
-export function safeProperties(input: unknown): FailureProperties | null {
-  const decoded = Schema.decodeUnknownOption(FailureProperties)(input);
-  if (Option.isNone(decoded)) return null;
-  const value = decoded.value;
+const KNOWN_MODEL_PATTERN =
+  /^(?:(?:openai|anthropic|google|opencode|codex|claude)\/)?(?:gpt-\d+(?:\.\d+)*(?:-(?:mini|nano|pro|codex|max|sol|astra|luna|terra|chat|latest|preview))*|o[134](?:-(?:mini|pro|preview))*|claude-(?:opus|sonnet|haiku|fable)(?:-\d+)*(?:\[1m\])?|gemini-\d+(?:\.\d+)*(?:-(?:pro|flash|lite|preview))*|big-pickle|auto)$/u;
+
+function sanitizeProperties(value: FailureProperties): FailureProperties {
   const model =
     value.provider !== "acp" && value.model
-      ? /^(?:(?:openai|anthropic|google|opencode|codex|claude)\/)?(?:gpt-\d+(?:\.\d+)*(?:-(?:mini|nano|pro|codex|max|sol|astra|luna|terra|chat|latest|preview))*|o[134](?:-(?:mini|pro|preview))*|claude-(?:opus|sonnet|haiku|fable)(?:-\d+)*(?:\[1m\])?|gemini-\d+(?:\.\d+)*(?:-(?:pro|flash|lite|preview))*|big-pickle|auto)$/u.test(
-          value.model,
-        )
+      ? KNOWN_MODEL_PATTERN.test(value.model)
         ? value.model
         : "custom"
       : undefined;
@@ -142,17 +148,21 @@ export function safeProperties(input: unknown): FailureProperties | null {
   };
 }
 
+export function safeProperties(input: unknown): FailureProperties | null {
+  const decoded = decodeFailureProperties(input);
+  if (Option.isNone(decoded)) return null;
+  return sanitizeProperties(decoded.value);
+}
+
 export function isReportProfileId(value: string | null): boolean {
   return value === null || /^[a-zA-Z0-9_-]{1,100}$/u.test(value);
 }
 
 export function safeReport(input: unknown): Report | null {
-  const decoded = Schema.decodeUnknownOption(Report)(input);
+  const decoded = decodeReport(input);
   if (Option.isNone(decoded)) return null;
   const value = decoded.value;
-  const properties = safeProperties(value.properties);
   if (
-    !properties ||
     !/^[0-9a-f-]{36}$/u.test(value.id) ||
     !Number.isFinite(Date.parse(value.timestamp)) ||
     !/^(?:\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?|web|unknown)$/u.test(value.app_version) ||
@@ -171,7 +181,7 @@ export function safeReport(input: unknown): Report | null {
     app_version: value.app_version,
     platform: value.platform,
     event_schema_version: value.event_schema_version,
-    properties,
+    properties: sanitizeProperties(value.properties),
   };
 }
 
@@ -225,6 +235,8 @@ export function classifyFailure(error: unknown): CauseCode {
     )
   )
     return "authentication";
+  if (/\bError 402, Message: |\bprepayment credits are depleted\b/iu.test(message)) return "billing";
+  if (/\b(?:QUOTA_EXHAUSTED|quota (?:pool )?exhausted)\b/iu.test(message)) return "usage_limit";
   if (
     /\b(?:rate[ _-]?limit(?:ed|ing|_error|_exceeded)?|too many requests|RESOURCE_EXHAUSTED|resource has been exhausted)\b/iu.test(
       message,
@@ -238,7 +250,7 @@ export function classifyFailure(error: unknown): CauseCode {
   )
     return "billing";
   if (
-    /\b(?:usage limit|hit your (?:weekly |session |\d+-hour )?limit|(?:hit|reached) your (?:weekly|session|\d+-hour) (?!(?:spend|rate|context|tokens?|requests?)\b)[\w-]+ limit|hit your (?:[\w']+ ){0,2}spend limit|quota (?:exceeded|reached|exhausted)|(?:daily|weekly|monthly) usage quota has been exhausted|free[ _-]usage[ _-]exhausted|key limit exceeded|credits? balance (?:is )?too low)\b/iu.test(
+    /\b(?:usage limit|hit your (?:weekly |session |\d+-hour )?limit|(?:hit|reached) your (?:weekly|session|\d+-hour) (?!(?:spend|rate|context|tokens?|requests?)\b)[\w-]+ limit|hit your (?:[\w']+ ){0,2}spend limit|quota (?:exceeded|reached)|(?:daily|weekly|monthly) usage quota has been exhausted|free[ _-]usage[ _-]exhausted|key limit exceeded|credits? balance (?:is )?too low)\b/iu.test(
       message,
     )
   )
@@ -262,7 +274,7 @@ export function classifyFailure(error: unknown): CauseCode {
   )
     return "provider_unavailable";
   if (
-    /\b(?:context[ _-]?(?:length|window)[ _-]?exceeded|context[ _-]overflow|exceeds the context window|maximum context length|prompt is too long|too many (?:input )?tokens(?![^.]{0,40}\b(?:wait|per (?:minute|second|day)))|input token count\b.{0,80}\bexceeds)\b/iu.test(
+    /\b(?:context[ _-]?(?:length|window)[ _-]?exceeded|context[ _-]overflow|exceeds the context window|maximum context length|prompt is too long|autocompact is thrashing|too many (?:input )?tokens(?![^.]{0,40}\b(?:wait|per (?:minute|second|day)))|input token count\b.{0,80}\bexceeds)\b/iu.test(
       message,
     )
   )
@@ -300,6 +312,13 @@ export function httpStatusCause(status: number): CauseCode | null {
   if (status === 413) return "context_too_long";
   if (status === 429) return "rate_limit";
   return status >= 500 && status <= 599 ? "provider_unavailable" : null;
+}
+
+const FORBIDDEN_REPLY =
+  /\b403 forbidden\b|\b(?:Error|status(?: code)?|HTTP(?:\/[\d.]+)?)\W{0,4}403\b|\b403\. That.s an error\b/iu;
+
+export function isForbiddenReply(text: string): boolean {
+  return FORBIDDEN_REPLY.test(text) && !/\b(?:EACCES|EPERM)\b/u.test(text);
 }
 
 const REFUSAL_CAUSES: ReadonlySet<CauseCode> = new Set(["invalid_request", "permission", "not_found"]);

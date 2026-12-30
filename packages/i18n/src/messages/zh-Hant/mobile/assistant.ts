@@ -3,7 +3,6 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/mobile/assistant";
 
 export const messages = {
-  "mobile.assistant.settings.title": "語音助手",
   "mobile.assistant.settings.unsupported": "Android 助手僅適用於 Android 裝置。",
   "mobile.assistant.settings.systemTitle": "系統助手",
   "mobile.assistant.settings.systemFooter":

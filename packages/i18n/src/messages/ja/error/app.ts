@@ -11,10 +11,12 @@ export const messages = {
   "error.app.remoteIdentityUnavailable": "リモートホストの ID を利用できません。",
   "error.app.iceServersMissing": "Remote Signal からまだ ICE サーバーが提供されていません。",
   "error.app.finishLocalTest": "ディスプレイを切り替える前に、ローカルテストを終了してください。",
+  "error.app.windowBlockedBySecuritySoftware":
+    "このコンピューターのセキュリティソフトが OpenBot のウィンドウを停止した可能性があります。セキュリティソフト（Kaspersky など）で OpenBot.exe を信頼するアプリケーションに追加してから、OpenBot をもう一度起動してください。",
+  "error.app.fileWindowUnavailable":
+    "この Linux デスクトップではファイルウィンドウの画像を読み込めないため、OpenBot はファイルウィンドウを開けません。bubblewrap をインストールまたは修復し、ファイル選択に対応したデスクトップポータル（xdg-desktop-portal-gtk など）をインストールしてから、OpenBot を再起動してください。",
   "error.app.serverUrlInvalid":
     "アカウントサービスの URL は https: アドレスか、このコンピューター上では http: アドレスでなければなりません。",
   "error.app.serverUrlSignalInvalid":
     "Signal URL は、ユーザー名とパスワードを含まない wss: アドレスでなければなりません。",
-  "error.app.windowBlockedBySecuritySoftware":
-    "このコンピューターのセキュリティソフトが OpenBot のウィンドウを停止した可能性があります。セキュリティソフト（Kaspersky など）で OpenBot.exe を信頼するアプリケーションに追加してから、OpenBot をもう一度起動してください。",
 } as const satisfies PartialTranslation<typeof source>;

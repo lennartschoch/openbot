@@ -11,7 +11,7 @@ import {
 import type { TeamProtocolV2Json } from "@openbot/contracts/team-protocol/v2";
 import { encodeLiveActivityBytes } from "@openbot/team-client/live-activity-seal";
 import { pushNotificationKeys } from "@openbot/team-client/push-notification-seal";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
 import { useLiveActivityHost } from "@/features/live-activity/model/live-activity-host";
 import { liveActivityHostKeys, loadLiveActivitySecret } from "@/features/live-activity/model/live-activity-keys";
@@ -44,7 +44,8 @@ interface PushNotificationsInput {
   post(serverId: string, path: string, body: TeamProtocolV2Json): Promise<unknown>;
   supportsPush(serverId: string): boolean;
   supportsThreads(serverId: string): boolean;
-  onPushPreviews?(previews: readonly PushNotificationPreview[]): void;
+  supportsRules?(serverId: string): boolean;
+  onPushPreviews(previews: readonly PushNotificationPreview[]): void;
 }
 
 const RETRY_MS = 30_000;
@@ -100,6 +101,7 @@ export function usePushNotifications({
   post,
   supportsPush,
   supportsThreads,
+  supportsRules,
   onPushPreviews,
 }: PushNotificationsInput): void {
   const preference = usePushNotificationPreference();
@@ -109,21 +111,19 @@ export function usePushNotifications({
   const environment = usePushEnvironment();
   const unreadable = useText().t("mobile.app.notification.unreadable");
   const [token, setToken] = useState<string | null>(null);
-  /** The UnifiedPush endpoint of this phone, for a host that takes `push-notifications-android-v2`. */
   const [endpoint, setEndpoint] = useState<string | null>(null);
   const [secret, setSecret] = useState<Uint8Array | null>(null);
-  /**
-   * What the phone last told each host, so an unchanged state is not sent again. `unified` is the
-   * transport the host got. `threads` is the choice for side threads that the host has, or `null`
-   * when it has none.
-   */
   const registered = useRef(
     new Map<string, { key: string; removed: boolean; unified: boolean; threads: boolean | null }>(),
   );
   const postRef = useRef(post);
   postRef.current = post;
-  const onPushPreviewsRef = useRef(onPushPreviews);
-  onPushPreviewsRef.current = onPushPreviews;
+  const readInbox = useEffectEvent((key: Uint8Array) => {
+    try {
+      const replies = drainPushNotificationInbox(key);
+      if (replies.length > 0) onPushPreviews(replies);
+    } catch {}
+  });
   const queues = useRef(new Map<string, Promise<void>>());
   const enqueue = useCallback((serverId: string, run: () => Promise<void>) => {
     queues.current.set(
@@ -155,11 +155,7 @@ export function usePushNotifications({
   }, [foreground]);
 
   useEffect(() => {
-    if (!native || isAndroid || !foreground || !secret) return;
-    try {
-      const previews = drainPushNotificationInbox(secret);
-      if (previews.length) onPushPreviewsRef.current?.(previews);
-    } catch {}
+    if (foreground && native && !isAndroid && secret) readInbox(secret);
   }, [foreground, secret]);
 
   useEffect(() => {
@@ -248,20 +244,20 @@ export function usePushNotifications({
         continue;
       }
       if (!supportsPush(server.id)) continue;
-      // Fork: an Android phone always takes the ntfy transport of `push-notifications-android-v2`.
-      // The Firebase route of `push-notifications-android-v1` stays for a host that only has it.
       const unified = isAndroid;
       const routes = unified ? UNIFIED_ROUTES : ROUTES;
       const setting = effectiveServerNotificationSetting(preference, synced[server.id], server.id);
       const muted = mutedUntil(setting, now);
+      const hostAppliesRules = supportsRules?.(server.id) === true && synced[server.id]?.server != null;
+      const level = setting.level === "nothing" ? (hostAppliesRules ? "needs-me" : null) : setting.level;
       let registration: PushNotificationRegistration | AndroidPushNotificationRegistration | null = null;
-      if ((deliverable || activitySound) && setting.level !== "nothing" && muted !== Number.POSITIVE_INFINITY) {
+      if ((deliverable || activitySound) && level !== null && muted !== Number.POSITIVE_INFINITY) {
         const common = {
           serverId: server.id,
           secret: encodeLiveActivityBytes(liveActivityHostKeys(secret, server.id).secret),
           locale: currentLocale(),
           away: !foreground,
-          level: setting.level,
+          level,
           mutedUntil: muted === null ? null : Math.ceil(muted / 1_000),
           preview: preference.preview,
           sound: registeredSound(preference),
@@ -281,10 +277,7 @@ export function usePushNotifications({
           };
         }
       }
-      // A retry after a failed request sends the state again.
       const key = `${attempt}:${unified ? "v2" : "v1"}:${JSON.stringify(registration)}`;
-      // The host keeps the choice for side threads with the registration, also when the phone
-      // registers again. So it goes once after each connection, and when the user changes it.
       const threads = registration && supportsThreads(server.id) ? preference.threadReplies : null;
       const last = registered.current.get(server.id);
       const sendRegistration = last?.key !== key;
@@ -335,23 +328,23 @@ export function usePushNotifications({
     activityHost,
     supportsPush,
     supportsThreads,
+    supportsRules,
     enqueue,
     attempt,
   ]);
 
-  useEffect(() => {
-    const sent = registered.current;
-    return () => {
+  useEffect(
+    () => () => {
       if (retry.current) clearTimeout(retry.current);
       retry.current = null;
-      for (const [serverId, { removed, unified }] of sent) {
-        if (!removed)
-          void postRef.current(serverId, (unified ? UNIFIED_ROUTES : ROUTES).remove, {}).catch(() => undefined);
-      }
-      sent.clear();
-      try {
-        native?.removeKeys();
-      } catch {}
-    };
-  }, []);
+      registered.current.clear();
+    },
+    [],
+  );
+}
+
+export function resetPushNotifications(): void {
+  try {
+    native?.removeKeys();
+  } catch {}
 }

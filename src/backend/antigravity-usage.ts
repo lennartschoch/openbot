@@ -1,13 +1,17 @@
 import { spawn } from "node:child_process";
-import { link, mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { usageGroupForModel } from "@openbot/contracts/agent-providers";
 import { createOpenBotLogger } from "@openbot/logging";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, Semaphore } from "effect";
 import { UsageReadFailed } from "./agent/account-usage";
-import { ANTIGRAVITY_TOKEN_FILE } from "./antigravity-token-import";
+import {
+  ANTIGRAVITY_UNIFIED_SESSION_FILE,
+  type AntigravitySignInFile,
+  antigravitySignInFile,
+} from "./antigravity-token-import";
 import { antigravityHasUsageCommand, antigravityReportsUsage, cliSpawnTarget } from "./cli";
 import { isCrossDeviceError } from "./file-errors";
 import { type ProcessLaunch, type RunningProcess, stopUnspawned } from "./process-launch";
@@ -110,8 +114,34 @@ interface Family {
   readonly models: readonly string[];
 }
 
-const keptReadings = new Map<string, { readonly at: number; readonly groups: readonly QuotaGroup[] }>();
+const keptReadings = new Map<
+  string,
+  { readonly token: string; readonly at: number; readonly groups: readonly QuotaGroup[] }
+>();
+const tokenLocks = new Map<string, Semaphore.Semaphore>();
 const executablesThatPrompt = new Set<string>();
+
+function lockForToken(tokenFile: string): Semaphore.Semaphore {
+  let lock = tokenLocks.get(tokenFile);
+  if (!lock) {
+    if (tokenLocks.size >= 64) {
+      for (const key of tokenLocks.keys()) {
+        if (!keptReadings.has(key)) tokenLocks.delete(key);
+        if (tokenLocks.size < 64) break;
+      }
+    }
+    lock = Semaphore.makeUnsafe(1);
+    tokenLocks.set(tokenFile, lock);
+  }
+  return lock;
+}
+
+function freshKeptReading(tokenFile: string, tokenVersion: string): readonly QuotaGroup[] | null {
+  const kept = keptReadings.get(tokenFile);
+  if (kept?.token === tokenVersion && Date.now() - kept.at < KEPT_READING_MS && !windowResetSince(kept.groups, kept.at))
+    return kept.groups;
+  return null;
+}
 
 export const readAntigravityUsage = Effect.fn("AntigravityUsage.read")(function* (options: {
   readonly executable: string;
@@ -122,31 +152,40 @@ export const readAntigravityUsage = Effect.fn("AntigravityUsage.read")(function*
   readonly launchProcess?: ProcessLaunch | undefined;
 }) {
   if (!antigravityReportsUsage(options.version) || executablesThatPrompt.has(options.executable)) return NO_USAGE;
-  const tokenFile = join(options.appDataDir, ANTIGRAVITY_TOKEN_FILE);
+  const signIn = antigravitySignInFile(options.appDataDir, { ...process.env, ...options.providerVariables });
+  const { tokenFile } = signIn;
   const token = yield* Effect.tryPromise(() => stat(tokenFile)).pipe(Effect.option);
   if (Option.isNone(token) || !token.value.isFile()) return NO_USAGE;
-  const key = `${tokenFile}:${token.value.ino}:${token.value.mtimeMs}`;
-  const kept = keptReadings.get(key);
-  if (kept && Date.now() - kept.at < KEPT_READING_MS && !windowResetSince(kept.groups, kept.at))
-    return antigravityRateLimits(kept.groups, options.model);
-  const requestedAt = Date.now();
-  const run = yield* runUsageCommand(
-    options.executable,
-    options.version,
-    tokenFile,
-    options.providerVariables,
-    options.launchProcess,
+  const tokenVersion = `${token.value.ino}:${token.value.size}:${token.value.mtimeMs}`;
+  const fastKept = freshKeptReading(tokenFile, tokenVersion);
+  if (fastKept) return antigravityRateLimits(fastKept, options.model);
+  return yield* lockForToken(tokenFile).withPermit(
+    Effect.gen(function* () {
+      if (executablesThatPrompt.has(options.executable)) return NO_USAGE;
+      const rechecked = freshKeptReading(tokenFile, tokenVersion);
+      if (rechecked) return antigravityRateLimits(rechecked, options.model);
+      const requestedAt = Date.now();
+      const run = yield* runUsageCommand(
+        options.executable,
+        options.version,
+        signIn,
+        options.providerVariables,
+        options.launchProcess,
+      );
+      const output = run.stdout;
+      if (answerRanPrompt(output)) {
+        executablesThatPrompt.add(options.executable);
+        logger.warn(
+          "The Antigravity CLI ran /usage as a prompt, so OpenBot stops reading the Gemini plan usage with it.",
+        );
+        return NO_USAGE;
+      }
+      const groups = usageGroups(output, requestedAt);
+      if (!groups) return yield* usageFailure(run);
+      keptReadings.set(tokenFile, { token: tokenVersion, at: requestedAt, groups });
+      return antigravityRateLimits(groups, options.model);
+    }),
   );
-  const output = run.stdout;
-  if (answerRanPrompt(output)) {
-    executablesThatPrompt.add(options.executable);
-    logger.warn("The Antigravity CLI ran /usage as a prompt, so OpenBot stops reading the Gemini plan usage with it.");
-    return NO_USAGE;
-  }
-  const groups = usageGroups(output, requestedAt);
-  if (!groups) return yield* usageFailure(run);
-  keptReadings.set(key, { at: requestedAt, groups });
-  return antigravityRateLimits(groups, options.model);
 });
 
 function windowResetSince(groups: readonly QuotaGroup[], sinceMs: number): boolean {
@@ -184,37 +223,38 @@ function usageFailure(run: UsageRun): Effect.Effect<never, AntigravityUsageFaile
 const runUsageCommand = Effect.fn("AntigravityUsage.run")(function* (
   executable: string,
   version: string,
-  tokenFile: string,
+  signIn: AntigravitySignInFile,
   providerVariables: Readonly<Record<string, string>>,
   launchProcess: ProcessLaunch | undefined,
 ) {
   return yield* Effect.acquireUseRelease(
-    privateHome(tokenFile),
+    privateHome(signIn),
     (home) => collectUsageOutput(executable, usageArgs(version, home), home, providerVariables, launchProcess),
     (home) => Effect.promise(() => rm(home, { recursive: true, force: true })),
   );
 });
 
-function privateHome(tokenFile: string): Effect.Effect<string, AntigravityUsageFailed> {
+function privateHome(signIn: AntigravitySignInFile): Effect.Effect<string, AntigravityUsageFailed> {
   return Effect.tryPromise({
     try: async () => {
       try {
-        return await linkedHome(join(tmpdir(), TEMP_HOME_PREFIX), tokenFile);
+        return await linkedHome(join(tmpdir(), TEMP_HOME_PREFIX), signIn);
       } catch (error) {
         if (process.platform !== "win32" || !isCrossDeviceError(error)) throw error;
-        return await linkedHome(join(dirname(tokenFile), TOKEN_DRIVE_HOME_PREFIX), tokenFile);
+        return await linkedHome(join(dirname(signIn.tokenFile), TOKEN_DRIVE_HOME_PREFIX), signIn);
       }
     },
     catch: (cause) => new AntigravityUsageFailed({ cause }),
   });
 }
 
-async function linkedHome(prefix: string, tokenFile: string): Promise<string> {
+async function linkedHome(prefix: string, signIn: AntigravitySignInFile): Promise<string> {
   const home = await mkdtemp(prefix);
   try {
     const state = join(home, ".gemini", CLI_STATE_FOLDER);
     await mkdir(state, { recursive: true, mode: 0o700 });
-    await linkTokenFile(tokenFile, join(state, ANTIGRAVITY_TOKEN_FILE));
+    await linkTokenFile(signIn.tokenFile, join(state, basename(signIn.tokenFile)));
+    if (signIn.unified) await writeFile(join(state, ANTIGRAVITY_UNIFIED_SESSION_FILE), "", { mode: 0o600 });
     return home;
   } catch (error) {
     await rm(home, { recursive: true, force: true });

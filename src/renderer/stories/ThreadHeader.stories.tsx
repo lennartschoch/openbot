@@ -159,9 +159,7 @@ function ThreadHeaderStory(props: HeaderFixture) {
               });
             }}
             onArchiveAll={() => {
-              const archived = state.threads.filter(
-                (thread) => !threadBusy(thread.status) && thread.status.kind !== "queued",
-              );
+              const archived = state.threads.filter((thread) => !threadBusy(thread) && thread.status.kind !== "queued");
               if (archived.length === 0) return;
               const ids = new Set(archived.map((thread) => thread.id));
               const nextOrder = order().filter((entry) => !ids.has(entry));

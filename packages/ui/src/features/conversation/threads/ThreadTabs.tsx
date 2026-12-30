@@ -1,8 +1,9 @@
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import { ContextMenu, Input, SlidingTabs, X } from "@openbot/ui";
+import { sourceTextValues } from "@openbot/i18n";
+import { Archive, ContextMenu, Input, SlidingTabs, X } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createSignal, For, flush, onSettled, Show } from "solid-js";
+import { createEffect, createSignal, For, flush, onSettled, Show } from "solid-js";
 import { createDragScrollStep } from "../../../components/createDragScroll";
 import { modelPickerFit } from "../model-picker-fit";
 import { ThreadStatusText, ThreadTabIcon, threadAttention } from "./ThreadStatusMark";
@@ -52,7 +53,15 @@ function ThreadTab(props: {
   onRename: () => void;
   renaming: boolean;
 }) {
-  const { t } = useText();
+  const { t, format } = useText();
+  const tabTitle = () => {
+    const title = props.thread.title;
+    const time = sourceTextValues(title, "status.agent.meetThreadTitle")?.time;
+    if (!time) return title;
+    const date = new Date(`${time.replace(" ", "T")}Z`);
+    if (Number.isNaN(date.getTime())) return title;
+    return t("chat.meet.tab", { time: format.date(date, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) });
+  };
   const stop = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -109,12 +118,17 @@ function ThreadTab(props: {
           <ThreadTabIcon
             status={props.thread.status}
             unread={props.thread.unread}
-            idle={() => props.icon?.(props.thread.id)}
+            idle={() =>
+              props.thread.kind === "archived" ? <Archive aria-hidden="true" /> : props.icon?.(props.thread.id)
+            }
           />
         </span>
         <X class="agent-threads-tab-x" />
       </span>
-      <ThreadTitle class="agent-threads-tab-title" title={props.thread.title} naming={props.thread.naming} />
+      <Show when={props.thread.kind === "archived"}>
+        <span class="sr-only">{t("conversation.threads.archived")}</span>
+      </Show>
+      <ThreadTitle class="agent-threads-tab-title" title={tabTitle()} naming={props.thread.naming} />
       <ThreadStatusText status={props.thread.status} unread={props.thread.unread} />
     </SlidingTabs.Trigger>
   );
@@ -180,15 +194,32 @@ export function ThreadTabs(props: ThreadHeaderProps) {
       markOutsideTabs();
     };
     const header = element.closest<HTMLElement>(".conversation-header");
+    let cachedTabMaxWidth: number | undefined;
+    const tabMaxWidth = (tab: HTMLElement): number => {
+      if (cachedTabMaxWidth !== undefined) return cachedTabMaxWidth;
+      const parsed = Number.parseFloat(getComputedStyle(tab).maxWidth);
+      if (Number.isFinite(parsed) && parsed > 0) cachedTabMaxWidth = parsed;
+      return parsed;
+    };
     const overflows = () => {
       if (element.scrollWidth - element.clientWidth > 1) return true;
       const tab = element.querySelector<HTMLElement>(".agent-threads-tab");
-      return (
-        tab !== null && tab.getBoundingClientRect().width < Number.parseFloat(getComputedStyle(tab).maxWidth) - 0.5
-      );
+      return tab !== null && tab.getBoundingClientRect().width < tabMaxWidth(tab) - 0.5;
     };
-    const picker = header ? modelPickerFit(header, overflows, () => measure()) : undefined;
+    let measureFrame = 0;
+    const scheduleMeasure = () => {
+      if (measureFrame !== 0) return;
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+      });
+    };
+    const picker = header ? modelPickerFit(header, overflows, scheduleMeasure) : undefined;
     const measure = () => {
+      if (measureFrame !== 0) {
+        cancelAnimationFrame(measureFrame);
+        measureFrame = 0;
+      }
       picker?.fit();
       const tab = element.querySelector<HTMLElement>('.agent-threads-tab[aria-selected="true"]');
       if (!tab) {
@@ -206,15 +237,26 @@ export function ThreadTabs(props: ThreadHeaderProps) {
     };
     let keyAt = Number.NEGATIVE_INFINITY;
     const focusSelected = () => element.querySelector<HTMLElement>('.agent-threads-tab[aria-selected="true"]')?.focus();
-    const resize = new ResizeObserver(measure);
+    const resize = new ResizeObserver(scheduleMeasure);
     resize.observe(element);
     if (header) resize.observe(header);
+    const observedTabs = new Set<Element>();
     const observeTabs = () => {
-      for (const tab of element.querySelectorAll(".agent-threads-tab")) resize.observe(tab);
+      for (const tab of observedTabs) {
+        if (!tab.isConnected) {
+          resize.unobserve(tab);
+          observedTabs.delete(tab);
+        }
+      }
+      for (const tab of element.querySelectorAll(".agent-threads-tab")) {
+        if (observedTabs.has(tab)) continue;
+        resize.observe(tab);
+        observedTabs.add(tab);
+      }
     };
     const changes = new MutationObserver(() => {
       observeTabs();
-      measure();
+      scheduleMeasure();
       if (document.activeElement === document.body && performance.now() - keyAt < 500) focusSelected();
     });
     changes.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected"] });
@@ -442,7 +484,9 @@ export function ThreadTabs(props: ThreadHeaderProps) {
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(markFrame);
+      cancelAnimationFrame(measureFrame);
       resize.disconnect();
+      observedTabs.clear();
       changes.disconnect();
       for (const type of CHOICE_EVENTS) {
         element.removeEventListener(type, choose, { capture: true });
@@ -485,6 +529,17 @@ export function ThreadTabs(props: ThreadHeaderProps) {
     renameAt = performance.now();
     setRenaming({ id, title: thread.title, width: end - start, left: start - area.getBoundingClientRect().left });
   };
+  createEffect(
+    () => props.renameRequest,
+    (id) => {
+      if (id === undefined) return;
+      const frame = requestAnimationFrame(() => {
+        startRename(id);
+        props.onRenameStarted?.();
+      });
+      return () => cancelAnimationFrame(frame);
+    },
+  );
   const finishRename = (value: string | null, refocus: boolean) => {
     const edit = renaming();
     if (!edit) return;

@@ -3,20 +3,30 @@
     "name": "OpenBot",
     "slug": "openbot",
     "platforms": ["ios", "android"],
-    "version": "0.91.0-fork.60",
-    "orientation": "portrait",
+    "version": "1.4.19",
+    "orientation": "default",
     "icon": "./assets/icons/app-icon.png",
     "scheme": "openbot",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.lennartschoch.openbot",
-      "buildNumber": "910000060",
+      "buildNumber": "980000061",
       "appleTeamId": "8A47NKRZSJ",
       "supportsTablet": true,
+      "associatedDomains": ["applinks:openbot.run"],
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Allow OpenBot to connect to your desktop during local development.",
         "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "100.64.0.0/10": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "ts.net": {
+              "NSExceptionAllowsInsecureHTTPLoads": true,
+              "NSIncludesSubdomains": true
+            }
+          }
         },
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["fetch", "audio"],
@@ -31,7 +41,7 @@
     },
     "android": {
       "package": "com.lennartschoch.openbot",
-      "versionCode": 910000060,
+      "versionCode": 980000061,
       "icon": "./assets/icons/app-icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/android-adaptive-eyes.png",
@@ -39,6 +49,7 @@
         "monochromeImage": "./assets/icons/android-adaptive-eyes.png"
       },
       "predictiveBackGestureEnabled": false,
+      "intentFilters": [{ "action": "ASSIST", "category": ["DEFAULT"] }],
       "permissions": ["android.permission.CAMERA"],
       "blockedPermissions": [
         "android.permission.READ_MEDIA_IMAGES",
@@ -56,10 +67,13 @@
       "./plugins/with-android-main-handler-first",
       "./plugins/with-android-feature-flags",
       "./plugins/with-android-customview",
+      "./plugins/with-android-literal-font",
+      "./plugins/with-android-activity-guards",
       "./plugins/with-android-optional-features",
-      "./plugins/with-android-user-ca",
+      "./plugins/with-android-input-changes",
       "./plugins/with-android-window-display-metrics",
       "./plugins/with-android-large-screen-rotation",
+      "./plugins/with-android-launch-profile",
       "./plugins/with-wear-app",
       "expo-router",
       "expo-video",
@@ -85,7 +99,7 @@
           "cameraPermission": "Allow OpenBot to use your camera to scan QR codes.",
           "microphonePermission": "Allow OpenBot to use the microphone to dictate messages.",
           "recordAudioAndroid": false,
-          "barcodeScannerEnabled": true
+          "barcodeScannerEnabled": false
         }
       ],
       [
@@ -146,6 +160,9 @@
       [
         "expo-build-properties",
         {
+          "ios": {
+            "buildReactNativeFromSource": true
+          },
           "android": {
             "usesCleartextTraffic": true,
             "enableMinifyInReleaseBuilds": true,
@@ -373,7 +390,8 @@
                 "targetCellHeight": 2,
                 "resizeMode": "both",
                 "initialLayout": "./src/features/widgets/custom-widget-layout.android.tsx",
-                "previewImage": "./assets/widgets/custom-widget.png"
+                "previewImage": "./assets/widgets/custom-widget.png",
+                "configurable": true
               }
             },
             {

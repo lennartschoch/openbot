@@ -1,8 +1,7 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { CentralAuthUser } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
@@ -11,6 +10,8 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import { type AnalyticsAccount, AnalyticsPreferenceService } from "../src/main/analytics-preference-service";
 import { writeAnalyticsPreference } from "../src/main/analytics-preference-store";
 import { CentralAuthManager } from "../src/main/central-auth-manager";
+import { startAccountServer } from "./account-server";
+import { type E2eCheck, makeRecord } from "./e2e-report";
 
 process.env.TZ = "America/New_York";
 
@@ -18,14 +19,11 @@ const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", "server-analytics-linking-e2e");
 const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const SERVER = join(ROOT, "apps", "auth-api", "scripts", "server-analytics-linking-server.ts");
-const START_LIMIT_MS = 20_000;
 const WAIT_LIMIT_MS = 10_000;
 const FAST_REGION_RETRY_MS = 200;
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
+const checks: E2eCheck[] = [];
+const check = makeRecord(checks);
 
 function waitFor(name: string): { promise: Promise<void>; wake: () => void } {
   let wake = () => {};
@@ -37,21 +35,6 @@ function waitFor(name: string): { promise: Promise<void>; wake: () => void } {
     };
   });
   return { promise, wake };
-}
-
-function startAccountServer(databasePath: string): Promise<{ child: ChildProcess; port: number }> {
-  const child = spawn(process.execPath, [SERVER, databasePath], { stdio: ["ignore", "pipe", "inherit"] });
-  return new Promise((resolvePort, reject) => {
-    const timer = setTimeout(() => reject(new Error("The account server did not start.")), START_LIMIT_MS);
-    child.once("exit", (code) => reject(new Error(`The account server stopped with code ${code}.`)));
-    if (!child.stdout) return reject(new Error("The account server has no output."));
-    createInterface({ input: child.stdout }).once("line", (line) => {
-      clearTimeout(timer);
-      const port = Number(JSON.parse(line).port);
-      if (!Number.isInteger(port)) return reject(new Error("The account server has no port."));
-      resolvePort({ child, port });
-    });
-  });
 }
 
 function recordOf(value: unknown): DynamicRecord {
@@ -98,17 +81,10 @@ const services: AnalyticsPreferenceService[] = [];
 const managers: CentralAuthManager[] = [];
 let error: string | undefined;
 try {
-  const started = await startAccountServer(databasePath);
+  const started = await startAccountServer(SERVER, [databasePath]);
   server = started.child;
   const apiUrl = `http://127.0.0.1:${started.port}`;
   await checkRegionRule(apiUrl);
-  check(
-    "the desktop time zone is outside Europe for this run",
-    Intl.DateTimeFormat().resolvedOptions().timeZone === process.env.TZ,
-    {
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    },
-  );
 
   const setEdgeCountry = async (country: string | null) => {
     await fetch(`${apiUrl}/test/edge-country`, {
@@ -117,12 +93,31 @@ try {
       body: JSON.stringify({ country }),
     });
   };
-  const analyticsRequests = async (): Promise<string[]> => {
+  const setLaggingReplica = async (lagging: boolean) => {
+    await fetch(`${apiUrl}/test/lagging-replica`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lagging }),
+    });
+  };
+  const primaryQueries = async (): Promise<string[]> => {
+    const entries = await (await fetch(`${apiUrl}/test/primary-queries`)).json();
+    return Array.isArray(entries) ? entries.filter(isString) : [];
+  };
+  const analyticsRequestEntries = async () => {
     const entries = await (await fetch(`${apiUrl}/test/analytics-requests`)).json();
     return Array.isArray(entries)
-      ? entries.map(recordOf).flatMap((entry) => (isString(entry.method) ? [entry.method] : []))
+      ? entries
+          .map(recordOf)
+          .flatMap((entry) =>
+            isString(entry.method) && typeof entry.accessToken === "boolean"
+              ? [{ method: entry.method, accessToken: entry.accessToken }]
+              : [],
+          )
       : [];
   };
+  const analyticsRequests = async (): Promise<string[]> =>
+    (await analyticsRequestEntries()).map((entry) => entry.method);
   const regionColumn = (email: string) => {
     const row = database.prepare("SELECT analytics_region_default FROM users WHERE email = ?").get(email);
     return isDynamicRecord(row) ? row.analytics_region_default : undefined;
@@ -331,6 +326,103 @@ try {
     "a server that read no region turns on with no new sign-in when the owner's app saves the region later",
     offBeforeRegion && regionColumn(lateOwner) === 1 && (await lateServer.enabled()) === true,
     { offBeforeRegion, column: regionColumn(lateOwner), followed: lateServer.followed },
+  );
+
+  await setEdgeCountry("US");
+  const repeatBefore = (await primaryQueries()).length;
+  const repeatSetting = await runCauseEffect(us.readAnalyticsSetting(true));
+  const repeatPrimary = (await primaryQueries()).slice(repeatBefore);
+  check(
+    "a repeat region POST with the same region runs no primary query or UPDATE",
+    repeatSetting.regionDefault === true && repeatPrimary.length === 0,
+    { repeatSetting, repeatPrimary },
+  );
+
+  await setEdgeCountry("XX");
+  const unknownBefore = (await primaryQueries()).length;
+  const unknownSetting = await runCauseEffect(us.readAnalyticsSetting(true));
+  const unknownPrimary = (await primaryQueries()).slice(unknownBefore);
+  check(
+    "a region POST with no known region runs no primary query or UPDATE",
+    unknownSetting.regionDefault === true && unknownPrimary.length === 0,
+    { unknownSetting, unknownPrimary },
+  );
+
+  await setEdgeCountry("PL");
+  const changeBefore = (await primaryQueries()).length;
+  const changedSetting = await runCauseEffect(us.readAnalyticsSetting(true));
+  const changePrimary = (await primaryQueries()).slice(changeBefore);
+  check(
+    "a region POST with a changed region runs one primary UPDATE and saves the new default",
+    changedSetting.regionDefault === false &&
+      regionColumn(usOwner) === 0 &&
+      changePrimary.filter((sql) => sql.includes("UPDATE users SET analytics_region_default")).length === 1,
+    { changedSetting, column: regionColumn(usOwner), changePrimary },
+  );
+
+  await setLaggingReplica(true);
+  await setEdgeCountry("US");
+  const lagBefore = (await primaryQueries()).length;
+  const lagSetting = await runCauseEffect(us.readAnalyticsSetting(true));
+  const lagPrimary = (await primaryQueries()).slice(lagBefore);
+  await setLaggingReplica(false);
+  check(
+    "a lagging replica falls back to primary instead of returning 401",
+    lagSetting.regionDefault === true &&
+      regionColumn(usOwner) === 1 &&
+      lagPrimary.some((sql) => sql.includes("UPDATE users SET analytics_region_default")),
+    { lagSetting, column: regionColumn(usOwner), lagPrimary },
+  );
+
+  const readBefore = (await primaryQueries()).length;
+  const readSetting = await runCauseEffect(us.readAnalyticsSetting(false));
+  const readPrimary = (await primaryQueries()).slice(readBefore);
+  check(
+    "GET /v1/me/analytics reads from the replica with no primary query",
+    readSetting.regionDefault === true && readPrimary.length === 0,
+    { readSetting, readPrimary },
+  );
+
+  await setLaggingReplica(true);
+  const readLagSetting = await runCauseEffect(us.readAnalyticsSetting(false));
+  await setLaggingReplica(false);
+  check("GET /v1/me/analytics falls back to primary when the replica lags", readLagSetting.regionDefault === true, {
+    readLagSetting,
+  });
+
+  const allAnalyticsCalls = await analyticsRequestEntries();
+  const analyticsMethods = new Set(allAnalyticsCalls.map((entry) => entry.method));
+  check(
+    "GET, POST, and PUT /v1/me/analytics succeed with access tokens without session-token fallback",
+    allAnalyticsCalls.length > 0 &&
+      analyticsMethods.has("GET") &&
+      analyticsMethods.has("POST") &&
+      analyticsMethods.has("PUT") &&
+      allAnalyticsCalls.every((entry) => entry.accessToken),
+    {
+      count: allAnalyticsCalls.length,
+      methods: [...analyticsMethods],
+      nonAccess: allAnalyticsCalls.filter((e) => !e.accessToken),
+    },
+  );
+
+  const invalidStatuses = await Promise.all([
+    fetch(`${apiUrl}/v1/me/analytics`, { headers: { Authorization: "Bearer oba1.invalid.sig" } }).then((r) => r.status),
+    fetch(`${apiUrl}/v1/me/analytics`, {
+      method: "POST",
+      headers: { Authorization: "Bearer oba1.invalid.sig", "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }).then((r) => r.status),
+    fetch(`${apiUrl}/v1/me/analytics`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer oba1.invalid.sig", "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, ageMs: 0 }),
+    }).then((r) => r.status),
+  ]);
+  check(
+    "GET, POST, and PUT /v1/me/analytics reject invalid access tokens with 401",
+    invalidStatuses.every((status) => status === 401),
+    { invalidStatuses },
   );
 } catch (caught) {
   error = caught instanceof Error ? (caught.stack ?? caught.message) : String(caught);

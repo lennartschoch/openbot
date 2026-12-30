@@ -37,16 +37,18 @@ is `BILLING_DB` (`billing_d1_mixed_batch`).
 | Part | File |
 | --- | --- |
 | Mode, sampled decision handle, display read handle | `apps/auth-api/src/server/billing-d1.ts` |
-| Display reads with readiness and fallback | `apps/auth-api/src/server/billing-d1-reads.ts` |
-| Copy engine (lease, backfill, drain, compare, `synced_at`) | `apps/auth-api/src/server/billing-d1-copy.ts` |
-| Aggregate check SQL (row count, content length, sums) | `apps/auth-api/src/server/billing-d1-verify.ts` |
-| Truth routing, `billing_d1_moved` retry | `apps/auth-api/src/server/billing-d1-route.ts` |
+| Display reads with readiness and fallback | `apps/auth-api/src/server/d1-split-reads.ts` |
+| Copy engine (lease, backfill, drain, compare, `synced_at`) | `apps/auth-api/src/server/d1-split-copy.ts`; `billing-d1-copy.ts` starts it for billing |
+| Aggregate check SQL (row count, content length, sums) | `apps/auth-api/src/server/d1-split-verify.ts` |
+| Truth routing, `billing_d1_moved` retry | `apps/auth-api/src/server/d1-split-route.ts` |
 | Main capture triggers and outbox | `apps/auth-api/migrations/0093_billing_d1_capture.sql` |
 | Main fence, audit triggers with the copy guard | `apps/auth-api/migrations/0101_billing_d1_fence.sql` |
 | `synced_at` | `apps/auth-api/migrations-billing/0002_billing_d1_synced.sql` |
 | Truth, fence, reverse outbox, audit triggers | `apps/auth-api/migrations-billing/0003_billing_d1_truth.sql` |
 | Hold after a failed cutover or rollback | `apps/auth-api/migrations-billing/0004_billing_d1_hold.sql` |
 | Check script | `apps/auth-api/scripts/billing-d1-check.ts` (`bun run api:billing-d1:check`) |
+| Credit audit report (reads the truth database, and the account emails from the main D1) | `apps/auth-api/scripts/credit-audit.ts` |
+| Credit codes: create, list and disable (uses the truth database) | `apps/auth-api/scripts/credit-codes.ts` |
 | E2E | `apps/auth-api/scripts/billing-d1-dual-write-e2e.ts` (`bun run test:billing-d1-dual-write`) |
 
 ## Read mode
@@ -145,11 +147,18 @@ tables. Only the copy cron changes it, under the copy lease.
   `billing_d1_reverse_changes`. The triggers use `DELETE` and then `INSERT`, not `INSERT OR REPLACE`:
   the conflict policy of an outer upsert replaces the policy in a trigger, and a second Stripe
   delivery then fails with a constraint error.
+- When the key is already in the list and no copy holds the lease (`lease_owner IS NULL`), the
+  triggers write nothing (migration `0005`; `0003` on `APPS_DB` and `0008` on `HOST_DB` do the same).
+  While a copy holds the lease, a changed row gets a new `change_id`. The copy deletes
+  `change_id <= last` after it copied the rows, so an entry that kept its number then loses a change
+  that arrives during the copy.
 
 ### Requests
 
 In `read`, `compare` and `write`, the billing handle routes each billing statement to the truth. The
-handle reads the truth once per request and keeps it per isolate. It keeps it for at most 60 seconds
+handle reads the truth once per request and keeps it per isolate and in the PoP Cache API
+(`d1-split-truth`) when `CF_VERSION_METADATA` is present. In `write`, it reads the replica first and
+falls back to the primary when the state is not settled. It keeps the truth for at most 240 seconds
 when the cutover is complete: the mode is `write`, `truth = billing`, both fences are in their write
 positions (`closed = 0`, `reverse = 1`), `hold` is not set and `updated_at <= synced_at`. It keeps it
 for at most 2 seconds in all other phases: `shadow`, `compare`, `read`, `write` before the cutover, a
@@ -190,10 +199,10 @@ The copy back does not lose data. The reverse outbox has the key of each row tha
 
 1. Copy the reverse outbox to the main D1 with the main fence bypass, while `BILLING_DB` stays open.
    Each cron run copies for at most 20 seconds, in batches of 200 keys.
-2. When the outbox is empty and `hold` is not set, wait until 60.5 seconds after the cron run got its
-   lease. An isolate that still has the 60-second truth of `write` reads the truth again in this
-   time, and then keeps it for only 2 seconds. Then copy the reverse outbox again, and stop the run
-   if it is not empty.
+2. When the outbox is empty and `hold` is not set, wait until 240.5 seconds after the cron run got its
+   lease (the copy lease is 10 minutes). An isolate or PoP cache that still has the 240-second truth of
+   `write` reads the truth again in this time, and then keeps it for only 2 seconds. Then copy the
+   reverse outbox again, and stop the run if it is not empty.
 3. Close the `BILLING_DB` fence. A billing write now waits.
 4. Drain the reverse outbox to empty (at most 5 rounds), then run the aggregate check. On a
    difference, a remaining outbox or another failure, open the `BILLING_DB` fence again, write the
@@ -226,9 +235,9 @@ UPDATE billing_d1_state SET hold = NULL WHERE id = 1;
 4. Run the check again. It shows `truth: billing`, `same: null` and `settled: true`.
 
 Rollback: set `"BILLING_D1_MODE": "read"` and deploy. The next cron runs copy the writes back. The
-run that closes the `BILLING_DB` fence first waits 60.5 seconds after its lease, so it takes at least
-61 seconds. During this wait, a request in an isolate of the old `write` version can read the old
-truth for up to 60 seconds. Its writes go to `BILLING_DB`, and the second copy before the fence
+run that closes the `BILLING_DB` fence first waits 240.5 seconds after its lease, so it takes at least
+241 seconds. During this wait, a request in an isolate of the old `write` version can read the old
+truth for up to 240 seconds. Its writes go to `BILLING_DB`, and the second copy before the fence
 closes takes them to the main D1. Watch `truth` become `main`. If `hold` is set, see [Hold](#hold). Then run the check: it shows
 `truth: main`, `same: true` and `settled: true`.
 
@@ -284,9 +293,9 @@ delete on the main D1 fails with `billing_d1_moved`.
 
 ### Cost and risk
 
-- The reverse outbox adds about 1 row written per billing row written on `BILLING_DB`. It keeps one
-  row per changed billing row (a later change of the same row replaces it), so its size is at most the
-  number of billing rows that changed since the cutover. The cron empties it only in a rollback.
+- The reverse outbox adds rows written only on the first change of a billing row on `BILLING_DB`. It
+  keeps one row per changed billing row, so its size is at most the number of billing rows that
+  changed since the cutover. The cron empties it only in a rollback.
 - A rollback copies back each key in the reverse outbox. One batch of 200 keys sends 4 D1 calls. At
   30 to 100 ms for each call (an estimate, not measured in production), a cron run copies about
   10,000 to 33,000 keys in its 20 seconds, so about 14 to 48 million keys a day. With the write
@@ -309,7 +318,7 @@ E2E counts per request. They are not measured after a deploy.
 | --- | --- | --- |
 | `compare` | 0 | 0 |
 | `read` (now) | about 815 balance reads, plus the activity reads | 0: writes and the capture stay on the main D1 |
-| `write` | all billing statements and the capture rows (the truth read goes to `BILLING_DB`, at most once in 60 seconds per isolate after the cutover) | all billing writes, plus about 1.4 to 3.5 million capture and copy rows |
+| `write` | all billing statements and the capture rows (the truth read goes to the `BILLING_DB` replica, at most once in 240 seconds per PoP after the cutover) | all billing writes, plus about 1.4 to 3.5 million capture and copy rows |
 
 In the E2E, one `GET /v1/me/credits` reads about 104 rows on the main D1 in `compare` and about 4
 rows in `read`. One transfer sends 12 statements and writes 28 rows on the main D1 in `off`, and 12
@@ -337,7 +346,7 @@ billing truth database (the main D1, or `BILLING_DB` in `write`). Only the perso
 | Personal wallet: `balance_tenths`, `welcome_tenths`, `expiring_tenths`, `expiring_at`, `welcome_issued` | copy in the `AccountLive` object of the user (table `billing_copy`, 1 row) | display only (`getState(userId, "replica")`) |
 | Copy time: `read_at` (time of the truth read), `stale_at` (stale mark) | same row | freshness |
 | Locked currency, member roles, plan entitlements, activity | D1, as before | display and decisions |
-| Server wallet list of `GET /v1/me/credits` | replica, and a 30 s Cache API entry with `SERVER_WALLET_CACHE` `on` ([server wallet cache](wallet-token-reads.md#server_wallet_cache)) | display only |
+| Server wallet list of `GET /v1/me/credits` | replica, and a 30 s Cache API entry with `SERVER_WALLET_CACHE` `on` | display only |
 | Last answer for an outage | Cache API and an isolate memo (`truth-answers`, key `billing-wallet:<user>`), at most 60 s old | answer when the object does not answer |
 
 A spend never reads the copy. The debit SQL checks the balance in the same statement that writes
@@ -369,15 +378,15 @@ The mode is `off` when the Worker has no `ACCOUNT_LIVE` binding.
   snapshot read after it arrives.
 - **Same isolate.** The Worker isolate keeps the time of its last notice for each user (at most
   10,000 users). A copy that is not newer than that time is `changed`, and the read goes to the truth.
-- **Age.** A copy older than 120 s (`BILLING_COPY_MAX_AGE_MS`) is `old`, and the read goes to the
+- **Age.** A copy older than 10 min (`BILLING_COPY_MAX_AGE_MS`) is `old`, and the read goes to the
   truth. A copy with an `expiring_at` in the past is `expired`. This bounds each missed notice to
-  120 s of a wrong display.
+  10 min of a wrong display.
 - **Rows written.** A read writes 0 object rows. A sync with new values writes 1 row (the first one
   also creates the table, 2 more rows). A sync with the same values writes 0 rows, or 1 row when the
   stored `read_at` is older than 60 s. A writer notice writes 2 rows: the stale mark, then the sync
   that clears it. So each wallet write costs 2 object rows.
 
-The notice is not critical state: the 120 s age limit and the next truth read repair a lost notice.
+The notice is not critical state: the 10 min age limit and the next truth read repair a lost notice.
 So it has no outbox and no retry.
 
 ### When the object does not answer
@@ -459,7 +468,7 @@ From `.openbot-build/billing-object/report.json` (18 checks, all pass):
 | `read`: transfer of 3 credits, copy below the truth | 2 | 2 (stale mark, then sync) |
 | `read`: 2 reads after the debit | 0 or 1 (1 when a read comes before the sync) | 0 |
 | `read`: read with a stale copy | 1 | 1 |
-| `read`: read with a copy older than 120 s | 1 | 1 |
+| `read`: read with a copy older than 10 min | 1 | 1 |
 | `read`: 2 reads with the object down (cached answer, then 503) | 0 | 0 |
 | `read`: read with the object down, answer older than 60 s (503) | 0 | 0 |
 
@@ -467,12 +476,12 @@ From `.openbot-build/billing-object/report.json` (18 checks, all pass):
 
 - Only the personal wallet moves. Server balances, the locked currency, member roles and limits, and
   plan entitlements still read D1 in each `GET /v1/me/credits`. The server wallet list can come from
-  the [server wallet cache](wallet-token-reads.md#server_wallet_cache). Hosted plan and entitlement reads
+  the `SERVER_WALLET_CACHE` Cache API entry. Hosted plan and entitlement reads
   are not in the copy.
 - Writers without a notice: admin scripts, D1 consoles, a restore, and a migration that changes
-  credit rows. Their changes show after at most 120 s.
-- A restore of the object storage can bring back an older copy. The 120 s age limit bounds it. A
-  restore of the billing D1 needs the copies marked stale or a wait of 120 s.
+  credit rows. Their changes show after at most 10 min.
+- A restore of the object storage can bring back an older copy. The 10 min age limit bounds it. A
+  restore of the billing D1 needs the copies marked stale or a wait of 10 min.
 - The `changed` memo is per isolate. Another isolate sees a debit only when the notice sync reaches
   the object. Between the commit and the sync (some milliseconds), another isolate can show the old
   balance.

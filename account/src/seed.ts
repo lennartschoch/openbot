@@ -30,7 +30,9 @@ if (config.oidcIssuer && config.oidcClientId) {
          client_secret = excluded.client_secret, enabled = 1, updated_at = excluded.updated_at`,
     )
     .run(domain, config.oidcIssuer, config.oidcClientId, config.oidcClientSecret, now, now);
-  console.log(`company sign-in: ${config.oidcDomain || "(any domain)"} via ${config.oidcIssuer} (client ${config.oidcClientId})`);
+  console.log(
+    `company sign-in: ${config.oidcDomain || "(any domain)"} via ${config.oidcIssuer} (client ${config.oidcClientId})`,
+  );
 }
 
 const email = process.env.OPENBOT_BOOTSTRAP_EMAIL?.trim().toLowerCase();
@@ -39,7 +41,9 @@ if (email) {
   if (!user) {
     const id = `user_${newToken(16)}`;
     db.raw
-      .query("INSERT INTO users (id, email, name, created_at, updated_at, analytics_enabled) VALUES (?, ?, NULL, ?, ?, 0)")
+      .query(
+        "INSERT INTO users (id, email, name, created_at, updated_at, analytics_enabled) VALUES (?, ?, NULL, ?, ?, 0)",
+      )
       .run(id, email, now, now);
     user = { id };
   }

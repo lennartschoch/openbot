@@ -1,13 +1,13 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { KeyOnlyProviderId } from "@openbot/contracts/agent-providers";
-import { Effect, Semaphore } from "effect";
+import { Effect } from "effect";
 import { isOpenRouterServiceTier, OPENROUTER_SERVICE_TIERS } from "./openrouter-service-tiers";
+import { piExtensionFolders } from "./pi-extension-folders";
 import type { PiMcpExtension } from "./pi-mcp";
 import { providerCall } from "./provider-client-effects";
 
-const FOLDER_PREFIX = "openbot-pi-key-";
+const folders = piExtensionFolders("openbot-pi-key-");
 const KEY_FILE = "key";
 const SERVICE_TIER_FILE = "service-tier";
 
@@ -76,9 +76,8 @@ const readKey = (provider: KeyOnlyProviderId) => `
   const literal = key.replaceAll("$", "$$$$");
   const apiKey = literal.replace(/^!/, "$$!");`;
 
-const KEY_EXTENSIONS = {
-  inception: {
-    source: `${KEY_FILE_READER}
+const KEY_EXTENSIONS: Record<KeyOnlyProviderId, string> = {
+  inception: `${KEY_FILE_READER}
 export default function (pi) {${readKey("inception")}
   const levels = { off: "instant", minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null };
   const model = (id, name, contextWindow, maxTokens, cost) => ({
@@ -96,9 +95,7 @@ export default function (pi) {${readKey("inception")}
   });
 }
 `,
-  },
-  deepseek: {
-    source: String.raw`${KEY_FILE_READER}
+  deepseek: String.raw`${KEY_FILE_READER}
 export default function (pi) {${readKey("deepseek")}
   pi.registerProvider("deepseek", { apiKey, headers: { Authorization: "Bearer " + literal } });
   const nestsClass = (pattern) => {
@@ -130,11 +127,71 @@ export default function (pi) {${readKey("deepseek")}
   );
 }
 `,
-  },
-  openrouter: {
-    source: `${KEY_FILE_READER}
+  openrouter: `${KEY_FILE_READER}
+const AFFORDABLE_RETRY = Symbol.for("openbot.pi.openrouterAffordableRetry");
+const MIN_AFFORDABLE_OUTPUT = 1024;
+const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"];
+const HOLD_STEPS = [32000, 8000];
+const MAX_AFFORDABLE_RETRIES = 2;
+const HOLD_REFUSAL = /weight_exceeds_budget|in_flight_budget|maximum cost exceeds your available credits|current in-flight requests/i;
+
+function affordableOutput(text) {
+  const match = /can only afford ([0-9]+)/i.exec(text);
+  return match ? Number(match[1]) : 0;
+}
+
+function retryOutput(text, payload) {
+  const affordable = affordableOutput(text);
+  if (affordable >= MIN_AFFORDABLE_OUTPUT || !HOLD_REFUSAL.test(text)) return affordable;
+  const requested = Math.max(...OUTPUT_FIELDS.map((name) => Number(payload?.[name]) || 0));
+  return HOLD_STEPS.find((step) => step < requested) ?? 0;
+}
+
+function retryWithAffordableOutput(key) {
+  if (globalThis[AFFORDABLE_RETRY]) return;
+  globalThis[AFFORDABLE_RETRY] = true;
+  const send = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    let response = await send(input, init);
+    if (response.status !== 402 || typeof init?.body !== "string") return response;
+    if (new Headers(init.headers).get("authorization") !== "Bearer " + key) return response;
+    let body = init.body;
+    for (let retry = 0; retry < MAX_AFFORDABLE_RETRIES && response.status === 402; retry += 1) {
+      let payload;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        return response;
+      }
+      const affordable = retryOutput(await response.clone().text(), payload);
+      if (affordable < MIN_AFFORDABLE_OUTPUT) return response;
+      const lowered = withAffordableOutput(payload, affordable);
+      if (!lowered) return response;
+      await response.body?.cancel();
+      body = JSON.stringify(lowered);
+      response = await send(input, { ...init, body });
+    }
+    return response;
+  };
+}
+
+function withAffordableOutput(payload, affordable) {
+  const lowered = OUTPUT_FIELDS.filter((name) => payload?.[name] > affordable);
+  if (lowered.length === 0) return undefined;
+  const budget = payload.thinking?.budget_tokens ?? 0;
+  const thinkingRoom = affordable - MIN_AFFORDABLE_OUTPUT;
+  const lowerBudget = budget > thinkingRoom;
+  if (lowerBudget && thinkingRoom < MIN_AFFORDABLE_OUTPUT) return undefined;
+  return {
+    ...payload,
+    ...Object.fromEntries(lowered.map((name) => [name, affordable])),
+    ...(lowerBudget ? { thinking: { ...payload.thinking, budget_tokens: thinkingRoom } } : {}),
+  };
+}
+
 export default function (pi) {${readKey("openrouter")}
   pi.registerProvider("openrouter", { apiKey, headers: { Authorization: "Bearer " + literal, "x-api-key": literal } });
+  retryWithAffordableOutput(key);
   const OUTPUT_CAP = 128000;
   const tierPath = extensionPath ? join(dirname(extensionPath), "${SERVICE_TIER_FILE}") : undefined;
   const serviceTier = () => {
@@ -156,56 +213,25 @@ export default function (pi) {${readKey("openrouter")}
   });
 }
 `,
-  },
-} as const satisfies Record<KeyOnlyProviderId, { source: string }>;
-
-const ownFolders = new Set<string>();
-const folderGate = Semaphore.makeUnsafe(1);
-
-const removeLeftoverFolders = Effect.fn("PiKeyProviders.removeLeftovers")(function* (root: string) {
-  const names = yield* providerCall(() => readdir(root)).pipe(Effect.orElseSucceed((): string[] => []));
-  for (const name of names) {
-    const folder = join(root, name);
-    if (!name.startsWith(FOLDER_PREFIX) || ownFolders.has(folder)) continue;
-    yield* providerCall(() => rm(folder, { recursive: true, force: true })).pipe(Effect.ignore);
-  }
-});
-
-const makeFolder = Effect.fn("PiKeyProviders.makeFolder")(function* (directory: string | undefined) {
-  if (!directory) return yield* providerCall(() => mkdtemp(join(tmpdir(), FOLDER_PREFIX)));
-  yield* providerCall(() => mkdir(directory, { recursive: true, mode: 0o700 }));
-  return yield* folderGate.withPermit(
-    Effect.gen(function* () {
-      yield* removeLeftoverFolders(directory);
-      const folder = yield* providerCall(() => mkdtemp(join(directory, FOLDER_PREFIX)));
-      ownFolders.add(folder);
-      return folder;
-    }),
-  );
-});
-
-const removeFolder = (folder: string) =>
-  providerCall(() => rm(folder, { recursive: true, force: true })).pipe(
-    Effect.tap(() => Effect.sync(() => ownFolders.delete(folder))),
-  );
+};
 
 export const createPiKeyExtension = Effect.fn("PiKeyProviders.createExtension")(function* (
   provider: KeyOnlyProviderId,
   key: string,
   directory?: string,
 ) {
-  const { source } = KEY_EXTENSIONS[provider];
-  const folder = yield* makeFolder(directory);
+  const source = KEY_EXTENSIONS[provider];
+  const folder = yield* folders.make(directory);
   const path = join(folder, `${provider}.mjs`);
   yield* providerCall(async () => {
     await writeFile(path, source, { mode: 0o600 });
     await writeFile(join(folder, KEY_FILE), key, { mode: 0o600 });
-  }).pipe(Effect.onError(() => removeFolder(folder).pipe(Effect.orDie)));
+  }).pipe(Effect.onError(() => folders.remove(folder).pipe(Effect.orDie)));
   return {
     path,
     environment: {},
     secrets: [key],
-    close: () => removeFolder(folder),
+    close: () => folders.remove(folder),
   } satisfies PiMcpExtension;
 });
 

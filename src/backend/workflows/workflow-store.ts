@@ -40,9 +40,10 @@ import {
   requiredNumberColumn,
   requiredStringColumn,
 } from "../database/database-rows";
+import { withTransaction } from "../database/sqlite-transaction";
+import { cachedStatement } from "../database/statement-cache";
 import type { OpenBotDatabase } from "../openbot-database";
 import { nodeTimezone } from "./workflow-graph";
-import { workflowTransaction } from "./workflow-transaction";
 
 export class WorkflowStoreError extends Schema.TaggedError<WorkflowStoreError>()("WorkflowStoreError", {
   code: Schema.Literals(["missing", "refused"]),
@@ -77,21 +78,27 @@ export interface DueWorkflowTrigger {
   dueAt: string;
 }
 
+export interface ScheduledWorkflowTrigger {
+  workflowId: string;
+  nodeId: string;
+  title: string;
+  schedule: RoutineSchedule;
+  timezone: string | null;
+  nextDueAt: string;
+}
+
 export interface WorkflowStoreOptions {
   database: OpenBotDatabase;
-  createId?: () => string;
-  nextDueAt?: (schedule: RoutineSchedule, timezone: string | null, now: Date) => string | null;
+  nextDueAt: (schedule: RoutineSchedule, timezone: string | null, now: Date) => string | null;
 }
 
 export class WorkflowStore {
   readonly #database: OpenBotDatabase;
-  readonly #createId: () => string;
   readonly #nextDueAt: (schedule: RoutineSchedule, timezone: string | null, now: Date) => string | null;
 
   constructor(options: WorkflowStoreOptions) {
     this.#database = options.database;
-    this.#createId = options.createId ?? (() => crypto.randomUUID());
-    this.#nextDueAt = options.nextDueAt ?? (() => null);
+    this.#nextDueAt = options.nextDueAt;
   }
 
   list(): WorkflowSummary[] {
@@ -149,7 +156,7 @@ export class WorkflowStore {
     const graph = input.graph ?? { nodes: [], edges: [], strokes: [] };
     assertRunnable(graph);
     if (values === "new") assertKnownValues(graph, () => this.#savedNodes(graph.nodes));
-    const workflowId = this.#createId();
+    const workflowId = crypto.randomUUID();
     return this.#transaction(() => {
       const at = now.toISOString();
       this.#database.connection
@@ -253,14 +260,39 @@ export class WorkflowStore {
 
   nextTriggerDueAt(): string | null {
     const row = databaseRow(
-      this.#database.connection
-        .prepare(
-          `SELECT MIN(t.next_due_at) AS due FROM workflow_triggers AS t
-           WHERE t.kind = 'schedule' AND t.next_due_at IS NOT NULL AND ${HAS_RUN_CAPACITY} AND ${NOT_PAUSED}`,
-        )
-        .get(),
+      cachedStatement(
+        this.#database.connection,
+        `SELECT MIN(t.next_due_at) AS due FROM workflow_triggers AS t
+         WHERE t.kind = 'schedule' AND t.next_due_at IS NOT NULL AND ${HAS_RUN_CAPACITY} AND ${NOT_PAUSED}`,
+      ).get(),
     );
     return row ? optionalStringColumn(row, "due") : null;
+  }
+
+  scheduledTriggers(): ScheduledWorkflowTrigger[] {
+    return databaseRows(
+      this.#database.connection
+        .prepare(
+          `SELECT t.workflow_id, t.node_id, t.schedule_json, t.timezone, t.next_due_at, w.title
+           FROM workflow_triggers AS t JOIN workflows AS w ON w.workflow_id = t.workflow_id
+           WHERE t.kind = 'schedule' AND t.next_due_at IS NOT NULL AND w.paused = 0
+           ORDER BY w.title, t.workflow_id, t.node_id`,
+        )
+        .all(),
+    ).flatMap((row) => {
+      const schedule = readJson(row.schedule_json, isRoutineSchedule);
+      if (!schedule) return [];
+      return [
+        {
+          workflowId: requiredStringColumn(row, "workflow_id"),
+          nodeId: requiredStringColumn(row, "node_id"),
+          title: requiredStringColumn(row, "title"),
+          schedule,
+          timezone: optionalStringColumn(row, "timezone"),
+          nextDueAt: requiredStringColumn(row, "next_due_at"),
+        },
+      ];
+    });
   }
 
   dueTriggers(now: Date): DueWorkflowTrigger[] {
@@ -533,7 +565,7 @@ export class WorkflowStore {
     db.prepare(
       `INSERT INTO workflow_versions (version_id, workflow_id, graph_revision, kind, graph_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(this.#createId(), workflowId, revision, kind, JSON.stringify(graph), now.toISOString());
+    ).run(crypto.randomUUID(), workflowId, revision, kind, JSON.stringify(graph), now.toISOString());
     db.prepare(
       `DELETE FROM workflow_versions WHERE workflow_id = ? AND version_id NOT IN (
          SELECT version_id FROM workflow_versions WHERE workflow_id = ?
@@ -549,7 +581,7 @@ export class WorkflowStore {
   }
 
   #transaction<T>(work: () => T): T {
-    return workflowTransaction(this.#database, work);
+    return withTransaction(this.#database.connection, work);
   }
 }
 

@@ -1,10 +1,22 @@
-import type { ConversationMessage, ConversationTurnTrace } from "@openbot/contracts/ipc";
+import type { AgentEvent, ConversationMessage, ConversationPage, ConversationTurnTrace } from "@openbot/contracts/ipc";
+import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@openbot/contracts/team-protocol/conversation-unread-from-v1";
 import type { WebRuntimeFactory } from "../features/web-client/web-client-context";
 import type { WebWorkspaceRuntime } from "../features/web-client/web-runtime";
 import { createMockOpenBot } from "./mock-openbot";
 import { mockWebRuntimeFor } from "./mock-web-runtime";
 
+interface WebBenchRead {
+  agentId: string;
+  before?: string | undefined;
+  around?: string;
+  fromHost: boolean;
+}
+
 interface WebBench {
+  agentIds: { open: string; other: string };
+  reads: WebBenchRead[];
+  answer: ((read: WebBenchRead) => Promise<ConversationPage> | null) | null;
+  emit: (event: AgentEvent) => void;
   ready: Promise<string>;
   calls: Record<string, number>;
   agentNames: { open: string; other: string };
@@ -17,12 +29,27 @@ interface WebBench {
 const DEFAULT_SEEDED_MESSAGES = 160;
 const START = Date.parse("2026-10-01T09:00:00.000Z");
 
-function benchOptions(): { messages: number; rich: boolean } {
+function benchOptions(): { messages: number; rich: boolean; steps: boolean } {
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const requested = Number(query.get("benchMessages"));
+  const content = query.get("benchContent");
   return {
     messages: Number.isInteger(requested) && requested > 0 ? requested : DEFAULT_SEEDED_MESSAGES,
-    rich: query.get("benchContent") === "rich",
+    rich: content === "rich" || content === "steps",
+    steps: content === "steps",
+  };
+}
+
+function stepNote(turnId: string, createdAt: string, text: string): ConversationMessage {
+  return {
+    id: `${turnId}-note`,
+    turnId,
+    author: "assistant",
+    source: "assistant",
+    itemType: "commentary",
+    text,
+    createdAt,
+    status: "completed",
   };
 }
 
@@ -129,12 +156,15 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
   let agentId = "";
   let otherAgentId = "";
   const agentNames = { open: "", other: "" };
+  const agentIds = { open: "", other: "" };
 
   async function seed(): Promise<void> {
     const [agent, other] = await mock.api.agent.listAgents();
     if (!agent || !other) throw new Error("The mock host needs two agents.");
     agentId = agent.id;
     otherAgentId = other.id;
+    agentIds.open = agentId;
+    agentIds.other = otherAgentId;
     agentNames.open = agent.name;
     agentNames.other = other.name;
     const options = benchOptions();
@@ -144,6 +174,8 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
         const user = index % 2 === 0;
         const turnId = `bench-turn-${Math.floor(index / 2)}`;
         const createdAt = START + index * 60_000;
+        if (options.steps && !user)
+          messages.push(stepNote(turnId, new Date(createdAt - 30_000).toISOString(), `Checking item ${index - 1}.`));
         messages.push({
           id: `bench-${index}`,
           turnId,
@@ -179,14 +211,21 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
     ...base,
     connect: counted("connect", async (...args) => {
       await seed();
-      return base.connect(...args);
+      return [...(await base.connect(...args)), CONVERSATION_UNREAD_FROM_CAPABILITY];
     }),
     listHosts: counted("listHosts", base.listHosts),
     listAgents: counted("listAgents", base.listAgents),
     conversation: counted("conversation", (id, before, fromHost) => {
       if (before !== undefined) calls.conversationOlder = (calls.conversationOlder ?? 0) + 1;
-      return base.conversation(id, before, fromHost);
+      const read = { agentId: id, before, fromHost: fromHost === true };
+      bench.reads.push(read);
+      return bench.answer?.(read) ?? base.conversation(id, before, fromHost);
     }),
+    conversationAround: (id, messageId, limit) => {
+      const read = { agentId: id, around: messageId, fromHost: true };
+      bench.reads.push(read);
+      return bench.answer?.(read) ?? base.conversationAround?.(id, messageId, limit) ?? base.conversation(id);
+    },
     conversationReads: counted("conversationReads", base.conversationReads),
     markRead: counted("markRead", base.markRead),
     queue: counted("queue", base.queue),
@@ -209,8 +248,22 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
     const turnId = `bench-stream-${Date.now()}`;
     const messageId = `${turnId}-reply`;
     const createdAt = new Date().toISOString();
+    const steps = benchOptions().steps;
+    const note = "Checking the build and the open issues.";
     mock.emitAgentEvent({ type: "turn-started", agentId: target, threadId, turnId });
     await idle();
+    if (steps) {
+      mock.emitConversationDelta({
+        agentId: target,
+        threadId,
+        turnId,
+        messageId: `${turnId}-note`,
+        delta: note,
+        createdAt,
+        itemType: "commentary",
+      });
+      await idle();
+    }
     let text = "";
     for (let index = 0; index < tokens; index++) {
       const delta = index === tokens - 1 ? marker : token(index);
@@ -222,6 +275,7 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
       snapshot.activeTurnId = null;
       snapshot.messages = [
         ...snapshot.messages,
+        ...(steps ? [stepNote(turnId, createdAt, note)] : []),
         { id: messageId, turnId, author: "assistant", source: "assistant", text, createdAt, status: "completed" },
       ];
     });
@@ -249,6 +303,10 @@ export const createBenchWebRuntime: WebRuntimeFactory = (_accountId, events) => 
   }
 
   const bench: WebBench = {
+    agentIds,
+    reads: [],
+    answer: null,
+    emit: mock.emitAgentEvent,
     ready,
     calls,
     agentNames,

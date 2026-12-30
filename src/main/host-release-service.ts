@@ -6,17 +6,21 @@ import { parse } from "yaml";
 
 class ReleaseCheckFailed extends Schema.TaggedError<ReleaseCheckFailed>()("ReleaseCheckFailed", {}) {}
 
-/**
- * The repository that publishes this build. The fork publishes its own releases, under
- * `fork-v<version>` tags, so neither the desktop nor a server reads the upstream repository.
- */
+/** The fork publishes its own releases under `fork-v<version>` tags. */
 const RELEASE_REPOSITORY = "lennartschoch/openbot";
 
 const ReleaseManifest = Schema.Struct({
-  // A fork release adds `-fork.<n>`, or `-<base prerelease>-fork.<n>`, to the upstream base.
   version: Schema.String.check(Schema.isMaxLength(64), Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)),
   files: Schema.Array(Schema.Struct({ url: Schema.String })),
+  stagingPercentage: Schema.optional(Schema.Number),
+  releaseDate: Schema.optional(Schema.String),
 });
+
+export interface LatestReleaseInfo {
+  readonly version: string;
+  readonly stagingPercentage?: number;
+  readonly releaseDate?: string;
+}
 
 type ReleaseTarget = { feed: string; asset: (version: string) => string };
 
@@ -48,7 +52,6 @@ interface HostReleaseOptions {
   environment: NodeJS.ProcessEnv;
   updateStatus: () => Pick<UpdateStatus, "phase" | "managedByHost">;
   installationMode: string | null;
-  fetch?: typeof fetch;
 }
 
 export const readInstallationMode = Effect.fn("HostRelease.readInstallationMode")(function* () {
@@ -104,12 +107,13 @@ export class HostReleaseService {
     this.#latestVersion = null;
     const target = this.#target;
     return yield* Effect.gen({ self: this }, function* () {
-      const version = yield* Effect.tryPromise({
-        try: (signal) => fetchLatestRelease(target, this.#options.fetch ?? fetch, signal),
+      const release = yield* Effect.tryPromise({
+        try: (signal) => fetchLatestRelease(target, fetch, signal),
         catch: () => new ReleaseCheckFailed(),
       });
-      this.#latestVersion = version;
-      this.#phase = newerRelease(version, this.#options.currentVersion) ? "available" : "up-to-date";
+      const paused = release.stagingPercentage === 0;
+      this.#latestVersion = paused ? null : release.version;
+      this.#phase = !paused && newerRelease(release.version, this.#options.currentVersion) ? "available" : "up-to-date";
     }).pipe(
       Effect.catch(() =>
         Effect.sync(() => {
@@ -128,7 +132,13 @@ export class HostReleaseService {
   }).bind(this);
 }
 
-async function fetchLatestRelease(target: ReleaseTarget, request: typeof fetch, signal: AbortSignal): Promise<string> {
+type FetchRequest = (input: string, init?: RequestInit) => Promise<Response>;
+
+async function fetchLatestRelease(
+  target: ReleaseTarget,
+  request: FetchRequest,
+  signal: AbortSignal,
+): Promise<LatestReleaseInfo> {
   const response = await request(`https://github.com/${RELEASE_REPOSITORY}/releases/latest/download/${target.feed}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
@@ -154,24 +164,20 @@ async function fetchLatestRelease(target: ReleaseTarget, request: typeof fetch, 
   const manifest = Schema.decodeUnknownSync(ReleaseManifest)(parse(Buffer.concat(chunks).toString("utf8")));
   if (!isValidSemver(manifest.version) || !manifest.files.some((file) => file.url === target.asset(manifest.version)))
     throw new Error("No compatible release");
-  return manifest.version;
+  return {
+    version: manifest.version,
+    ...(manifest.stagingPercentage === undefined ? {} : { stagingPercentage: manifest.stagingPercentage }),
+    ...(manifest.releaseDate === undefined ? {} : { releaseDate: manifest.releaseDate }),
+  };
 }
 
-/** The three numbers of a version, and the fork build number when the fork made it. */
+/** Compare base versions first, then the fork build number on one base. */
 function readVersion(version: string): { numbers: readonly number[]; forkBuild: number | null } {
   const numbers = (version.split(/[-+]/u, 1)[0] ?? "").split(".").map(Number);
   const forkBuild = /-fork\.(\d+)$/u.exec(version)?.[1];
   return { numbers, forkBuild: forkBuild === undefined ? null : Number(forkBuild) };
 }
 
-/**
- * Whether `candidate` is a newer release than `current`.
- *
- * The three numbers decide first. On one base version the fork makes several builds: `-fork.14` is
- * newer than `-fork.13`, and a build of the base is newer than the base itself. A plain release of
- * that base is not newer than a fork build of it, because the fork fixes that base and installing
- * the plain release would remove the fixes.
- */
 function newerRelease(candidate: string, current: string): boolean {
   const left = readVersion(candidate);
   const right = readVersion(current);
@@ -184,11 +190,14 @@ function newerRelease(candidate: string, current: string): boolean {
     if (left.forkBuild === null) return false;
     return left.forkBuild > right.forkBuild;
   }
-  // A release of a base version replaces a prerelease of that base, as semver orders them.
   return current.split("+", 1)[0]?.includes("-") ?? false;
 }
 
-export function fetchLatestLinuxRelease(arch: string, request: typeof fetch, signal: AbortSignal): Promise<string> {
+export function fetchLatestLinuxRelease(
+  arch: string,
+  request: FetchRequest,
+  signal: AbortSignal,
+): Promise<LatestReleaseInfo> {
   const target = releaseTarget("linux", arch);
   if (!target) return Promise.reject(new Error("No release for this machine"));
   return fetchLatestRelease(target, request, signal);

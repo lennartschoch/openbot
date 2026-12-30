@@ -4,21 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentEvent, ConversationMessage, ConversationSnapshot } from "@openbot/contracts/ipc";
-import { Effect, Exit, Scope } from "effect";
 import {
   CONVERSATION_CACHE_BYTES_LIMIT,
   CONVERSATION_CACHE_TOTAL_BYTES_LIMIT,
   ConversationRuntime,
 } from "../src/backend/agent/conversation-runtime";
-import { MailboxSync } from "../src/backend/agent/mailbox-sync";
-import { RoutineScheduler } from "../src/backend/agent/routine-scheduler";
 import { AgentStore } from "../src/backend/agent-store";
-import { AgentWaitStore } from "../src/backend/agent-waits/agent-wait-store";
-import { AgentWaits } from "../src/backend/agent-waits/agent-waits";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MAILBOX_CONVERSATION_MESSAGE_LIMIT, MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
-import { RoutineTimer } from "../src/backend/routine-timer";
+import { startTestMailboxSync } from "./routine-scheduler-fixture";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/conversation-mailbox-rewrite-e2e");
 const SEEDED_TURNS = 120;
@@ -95,60 +90,7 @@ async function startRuntime() {
     (event) => events.push(event),
     () => store.list(),
   );
-  const timer = new RoutineTimer(
-    () => [],
-    () => false,
-    () => {},
-  );
-  const waits = new AgentWaits({
-    store: new AgentWaitStore({ database }),
-    mailbox,
-    hooks: {
-      emit: () => {},
-      ownsRoutine: () => true,
-      hasRoutine: () => true,
-      requireKnownAgent: () => {},
-      isSideThread: () => false,
-    },
-  });
-  const routines = new RoutineScheduler({
-    store,
-    mailbox,
-    conversation,
-    timer,
-    waits,
-    timezone: () => "UTC",
-    hooks: {
-      emit: () => {},
-      emitError: () => {},
-      emitQueue: () => {},
-      scheduleDrain: () => {},
-      interrupt: () => Effect.void,
-      awaitDrain: () => undefined,
-      syncMailboxMessages: () => {},
-      listAgents: () => store.list(),
-      excludedAgents: () => new Set(),
-      isRunning: () => false,
-      usageLimited: () => false,
-      routineThread: () => null,
-      waitThread: () => null,
-      queueHold: () => null,
-      routineDeleted: () => Effect.void,
-      checkScriptSkips: () => Effect.succeed(false),
-      forkRun: (run) => {
-        Effect.runFork(run);
-      },
-    },
-  });
-  const scope = Scope.makeUnsafe();
-  const sync = new MailboxSync({
-    database,
-    mailbox,
-    conversation,
-    routines,
-    scope: () => scope,
-    hooks: { emit: () => {}, emitError: () => {}, queueHold: () => null, threadRequestsChanged: () => {} },
-  });
+  const { sync, stop } = startTestMailboxSync({ store, mailbox, conversation });
 
   const writes: string[][] = [];
   const persistConversationChanges = database.persistConversationChanges.bind(database);
@@ -158,9 +100,7 @@ async function startRuntime() {
   };
 
   const close = async (): Promise<void> => {
-    timer.dispose();
-    conversation.dispose();
-    await Effect.runPromise(Scope.close(scope, Exit.void));
+    await stop();
     database.close();
     await rm(root, { recursive: true, force: true });
   };

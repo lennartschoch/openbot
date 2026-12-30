@@ -1,10 +1,5 @@
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
-import Bluetooth from "lucide-react-native/icons/bluetooth";
-import Bot from "lucide-react-native/icons/bot";
-import KeyRound from "lucide-react-native/icons/key-round";
-import Sparkles from "lucide-react-native/icons/sparkles";
-import Trash2 from "lucide-react-native/icons/trash-2";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AppState, useColorScheme } from "react-native";
 import { BloubAvatarThumbnail } from "@/features/agents/components/bloub-avatar";
@@ -19,6 +14,7 @@ import { SettingsSwitch } from "@/features/settings/components/settings-controls
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
+import { Bluetooth, Bot, KeyRound, Sparkles, Trash2 } from "@/shared/ui/icons";
 import {
   androidAssistantSupported,
   hasBluetoothConnectPermission,

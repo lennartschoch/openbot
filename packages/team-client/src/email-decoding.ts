@@ -5,11 +5,14 @@ import {
   isEmailDraftResult,
   isEmailEnhanceResult,
   isEmailListPage,
+  isEmailLocateResult,
+  isEmailMessageLinkResult,
   isEmailOverview,
   isEmailPictureData,
   isEmailPictureResult,
   isEmailSaveResult,
   isEmailSendResult,
+  isEmailSentFromResult,
   isEmailSettings,
   isEmailSignatureCardList,
   isEmailSignatureResult,
@@ -28,6 +31,7 @@ export const decodeRemoteEmailApplyResult = guardedDecoder(isEmailApplyResult, "
 export const decodeRemoteEmailListPage = guardedDecoder(isEmailListPage, "remote email list");
 export const decodeRemoteEmailThread = guardedDecoder(isEmailThread, "remote email thread");
 export const decodeRemoteEmailSendResult = guardedDecoder(isEmailSendResult, "remote email send result");
+export const decodeRemoteEmailSentFromResult = guardedDecoder(isEmailSentFromResult, "remote email sender");
 export const decodeRemoteEmailEnhanceResult = guardedDecoder(isEmailEnhanceResult, "remote email dictation result");
 export const decodeRemoteEmailTemplateLibrary = guardedDecoder(isEmailTemplateLibrary, "remote email templates");
 export const decodeRemoteEmailTemplateResult = guardedDecoder(isEmailTemplateResult, "remote email template result");
@@ -40,4 +44,6 @@ export const decodeRemoteEmailSaveResult = guardedDecoder(isEmailSaveResult, "re
 export const decodeRemoteEmailPictureResult = guardedDecoder(isEmailPictureResult, "remote email picture result");
 export const decodeRemoteEmailPictureData = guardedDecoder(isEmailPictureData, "remote email picture");
 export const decodeRemoteEmailSuggestResult = guardedDecoder(isEmailSuggestResult, "remote email reply suggestions");
+export const decodeRemoteEmailMessageLinkResult = guardedDecoder(isEmailMessageLinkResult, "remote email link");
+export const decodeRemoteEmailLocateResult = guardedDecoder(isEmailLocateResult, "remote email locate result");
 export const decodeRemoteEmailDraftResult = guardedDecoder(isEmailDraftResult, "remote email draft result");

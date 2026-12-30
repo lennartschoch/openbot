@@ -1,6 +1,5 @@
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import Archive from "lucide-react-native/icons/archive";
 import type { PropsWithChildren } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, type PanGesture } from "react-native-gesture-handler";
@@ -9,6 +8,7 @@ import Animated, { type SharedValue, useAnimatedStyle } from "react-native-reani
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { END_X } from "@/shared/lib/text-direction";
+import { Archive } from "@/shared/ui/icons";
 import { ARCHIVE_COMMIT_DISTANCE, ARCHIVE_REVEAL_DISTANCE, useThreadArchiveSwipe } from "./use-thread-archive-swipe";
 
 function ArchiveAction({

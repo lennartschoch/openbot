@@ -2,10 +2,16 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import { type AgentSummary, isWorkflowBuilderAgentId } from "@openbot/contracts/ipc";
-import { MCP_GRANT_AGENT_LIMIT } from "@openbot/contracts/openbot-mcp";
+import {
+  type AgentSummary,
+  isWorkflowBuilderAgentId,
+  type McpServerConfig,
+  type QueueDelivery,
+} from "@openbot/contracts/ipc";
+import { isMcpServerLinkUrl, MCP_GRANT_AGENT_LIMIT } from "@openbot/contracts/openbot-mcp";
 import { Effect } from "effect";
 import { z } from "zod";
+import type { MailboxStore } from "../mailbox-store";
 import { mcpCall, mcpSync } from "../mcp-effects";
 
 const PREFIX = "mcp:";
@@ -18,10 +24,22 @@ export function isMcpTaskSender(id: string): boolean {
   return id.startsWith(PREFIX);
 }
 
+export function personWritesInMcpTask(
+  mailbox: Pick<MailboxStore, "senderMember" | "taskIdForDelivery" | "taskHasSender">,
+  delivery: QueueDelivery,
+): boolean {
+  if (delivery.sender.kind !== "user") return false;
+  const senderId = mailbox.senderMember(delivery.messageId)?.id;
+  if (senderId && isMcpTaskSender(senderId)) return false;
+  const taskId = mailbox.taskIdForDelivery(delivery.id);
+  return taskId !== null && mailbox.taskHasSender(taskId, isMcpTaskSender);
+}
+
 export const mcpActions = [
   "tasks",
   "control",
   "files",
+  "apps",
   "publish",
   "delegate",
   "routines",
@@ -49,6 +67,11 @@ export const grantSchema = z.strictObject({
   budgetUsd: z.number().positive().optional(),
   remote: z.boolean().optional(),
   remoteOrigin: z.string().max(INPUT_LIMITS.mcpUrl).optional(),
+  relay: z.literal(true).optional(),
+  relayOwner: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
   expiresAt: z.iso.datetime().nullable(),
   oauth: z.literal(true).optional(),
   runsPerHour: z.int().min(1).max(1000).default(30),
@@ -66,23 +89,15 @@ export function mcpGrantExpired(grant: McpTaskGrant): boolean {
 }
 
 export function permitsMcpTasks(grant: McpTaskGrant, agent: AgentSummary): boolean {
-  return (
-    (grant.allAgents === true || grant.agentIds.includes(agent.id)) &&
-    (grant.peerHostId ? mcpLinkEligible(agent) : mcpEligible(agent))
-  );
-}
-
-function mcpLinkEligible(agent: AgentSummary): boolean {
-  return !agent.hiddenAt && !isWorkflowBuilderAgentId(agent.id);
+  return (grant.allAgents === true || grant.agentIds.includes(agent.id)) && mcpEligible(agent);
 }
 
 export function mcpEligible(agent: AgentSummary): boolean {
-  return (
-    mcpLinkEligible(agent) &&
-    agent.access === "workspace" &&
-    !agent.additionalFolders?.length &&
-    agent.computerUse === false
-  );
+  return !agent.hiddenAt && !isWorkflowBuilderAgentId(agent.id);
+}
+
+export function isPeerMcpServer(config: Pick<McpServerConfig, "name" | "url">): boolean {
+  return config.name.startsWith("peer-") || isMcpServerLinkUrl(config.url);
 }
 
 export function readMcpTaskGrant(root: string, senderId: string) {

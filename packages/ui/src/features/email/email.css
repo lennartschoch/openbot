@@ -963,6 +963,16 @@
   color: var(--openbot-text-muted);
 }
 
+.email-row-account {
+  overflow: hidden;
+  max-width: 40%;
+  flex: 0 1 auto;
+  color: var(--openbot-text-muted);
+  font-size: var(--email-text-tiny);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .email-mark {
   display: inline-flex;
   width: 28px;
@@ -1420,6 +1430,29 @@
   color: var(--openbot-text-muted);
 }
 
+.email-sign-in-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  padding: var(--openbot-space-3) var(--openbot-space-4);
+  border-bottom: 1px solid var(--openbot-border);
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+}
+
+.email-sign-in-notice > svg {
+  width: var(--openbot-icon-sm);
+  height: var(--openbot-icon-sm);
+  flex: none;
+}
+
+.email-sign-in-notice > span {
+  min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+}
+
 .email-list-more {
   width: 100%;
   height: 1px;
@@ -1473,16 +1506,7 @@
   border-bottom: 1px solid var(--openbot-border);
 }
 
-.email-composer-field-input {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: var(--openbot-space-3);
-}
-
-.email-composer-field > span:first-child,
-.email-composer-field-input > span:first-child {
+.email-composer-field > span:first-child {
   width: 56px;
   flex: none;
   color: var(--openbot-text-muted);
@@ -1496,6 +1520,83 @@
   outline: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.email-recipient-field {
+  align-items: flex-start;
+  padding-block: var(--openbot-space-1);
+}
+
+.email-recipient-field > span:first-child {
+  line-height: 28px;
+}
+
+.email-recipient-box {
+  display: flex;
+  min-width: 0;
+  min-height: 28px;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--openbot-space-1);
+}
+
+.email-recipient-chip {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  align-items: center;
+  border-radius: var(--openbot-radius-pill);
+  background: var(--openbot-bg-control-active);
+  padding-inline-start: var(--openbot-space-2);
+}
+
+.email-recipient-chip[data-invalid] {
+  background: var(--openbot-danger-soft);
+  color: var(--openbot-danger-text);
+}
+
+.email-recipient-chip .email-recipient-chip-label {
+  height: auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: text;
+  font: inherit;
+  font-size: var(--openbot-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.email-recipient-chip .email-recipient-chip-label:focus-visible {
+  border-radius: var(--openbot-radius-xs);
+  outline: 2px solid var(--openbot-accent);
+  outline-offset: 1px;
+}
+
+.email-recipient-chip .email-recipient-chip-remove {
+  flex: none;
+  color: inherit;
+}
+
+.email-recipient-box .email-recipient-input {
+  min-width: 120px;
+  height: 24px;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.email-recipient-box .email-recipient-input[aria-invalid="true"] {
+  color: var(--openbot-danger-text);
 }
 
 .email-composer-from {
@@ -1922,6 +2023,51 @@
   flex-direction: column;
   gap: var(--openbot-space-3);
   text-align: start;
+}
+
+.email-microsoft-row {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  padding: 0 var(--openbot-space-3);
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-md);
+  color: var(--openbot-text-muted);
+}
+
+.email-microsoft-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.email-microsoft-row > .ui-button {
+  height: auto;
+  margin-inline-start: auto;
+  padding: 0;
+  font-size: var(--openbot-text-sm);
+}
+
+.email-microsoft-paste {
+  width: 100%;
+  margin-top: var(--openbot-space-3);
+  text-align: start;
+}
+
+.email-microsoft-paste > .email-connect-link:not(:hover) {
+  color: var(--openbot-text-muted);
+}
+
+.email-connect > h3 + .email-connect-form {
+  margin-top: var(--openbot-space-6);
+}
+
+.email-connect-extras {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--openbot-space-2);
 }
 
 .email-connect-field {

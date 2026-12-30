@@ -25,7 +25,16 @@ export const messages = {
   "startup.newerDataLoopTitle": "De nieuwste OpenBot opende niet",
   "startup.newerDataLoopBody":
     "Een nieuwere versie van OpenBot heeft je gegevens opgeslagen, en deze versie ({version}) kan ze niet openen. OpenBot {loopVersion} stopte meerdere keren achter elkaar voordat het opende, dus het wordt niet opnieuw geïnstalleerd.\n\nInstalleer een versie nieuwer dan {loopVersion} zodra er een beschikbaar is. Open de gids voor hulp.\n\nJe lokale gegevens zijn niet gereset of overschreven.",
+  "startup.missingDataTitle": "OpenBot kan je agents en chats niet vinden",
+  "startup.missingDataBody":
+    "Deze computer heeft agentmappen van een eerder gebruik van OpenBot, maar het gegevensbestand van OpenBot ontbreekt. Als je doorgaat, start OpenBot zonder agents en zonder chats. De agentmappen blijven staan.\n\nHeb je een back-up, stop OpenBot dan en zet eerst de gegevensmap van OpenBot terug.",
+  "startup.missingDataStart": "Leeg starten",
   "startup.newerDataReleases": "Versies tonen",
+  "startup.windowBlockedTitle": "OpenBot kon zijn venster niet openen",
+  "startup.windowBlockedBody":
+    "Beveiligingssoftware op deze computer heeft het OpenBot-venster waarschijnlijk gestopt. Installeer de nieuwste versie van OpenBot en start het daarna opnieuw. Opent OpenBot dan nog steeds niet, voeg OpenBot.exe dan in je beveiligingssoftware toe als vertrouwde toepassing. Slim app-beheer in Windows-beveiliging heeft hier geen instelling voor.\n\nJe lokale gegevens zijn niet gereset of overschreven.",
+  "startup.windowBlockedUpdatingBody":
+    "Beveiligingssoftware op deze computer heeft het OpenBot-venster waarschijnlijk gestopt. OpenBot installeert de nieuwste versie en opent daarna opnieuw.\n\nJe lokale gegevens zijn niet gereset of overschreven.",
   "startup.recoveryWindowTitle": "OpenBot-herstel",
   "startup.recoveryTitle": "OpenBot is niet geopend",
   "startup.recoveryBody": {
@@ -47,7 +56,10 @@ export const messages = {
   "startup.recoveryQuit": "Stoppen",
   "startup.recoveryDiagnosticsSaved": "Het diagnosebestand is opgeslagen.",
   "startup.recoveryActionFailed": "OpenBot kon deze actie niet uitvoeren.",
-  "startup.databaseCheckTitle": "Database controleren",
-  "startup.databaseCheckBody":
-    "OpenBot controleert je gegevens voordat het opent. Bij een grote database kan dit een paar minuten duren.",
+  "startup.databaseTitle": "Je gegevens worden voorbereid",
+  "startup.databaseBody": "OpenBot opent vanzelf als dit klaar is.",
+  "startup.databaseReading": "Je gegevens worden gelezen",
+  "startup.databaseReadAmount": "{read} van {total}",
+  "startup.databaseUpdating": "Je gegevens worden bijgewerkt voor deze versie",
+  "startup.databaseChecking": "Je gegevens worden op schade gecontroleerd",
 } as const satisfies PartialTranslation<typeof source>;

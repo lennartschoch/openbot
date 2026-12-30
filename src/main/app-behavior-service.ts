@@ -30,8 +30,10 @@ export class AppBehaviorService {
   readonly #offersGpuChoice: boolean;
   readonly #useGpuAtStart: () => boolean;
   #keepRunningInBackground = false;
+  #showInDock = true;
   #keepAwake = false;
   #keepAwakeOnBattery = false;
+  #keepAwakeOfferAnswered = false;
   #quitGuard: QuitGuard = DEFAULT_QUIT_GUARD;
   #useGpu = true;
   #writes = Semaphore.makeUnsafe(1);
@@ -67,8 +69,10 @@ export class AppBehaviorService {
                 keepRunningInBackground: this.#menuBar
                   ? parsed.menuBar !== false
                   : parsed.keepRunningInBackground === true,
+                showInDock: parsed.showInDock !== false,
                 keepAwake: parsed.keepAwake === true,
                 keepAwakeOnBattery: parsed.keepAwakeOnBattery === true,
+                keepAwakeOfferAnswered: parsed.keepAwakeOfferAnswered === true,
                 quitGuard: isOneOf(QUIT_GUARDS, parsed.quitGuard) ? parsed.quitGuard : DEFAULT_QUIT_GUARD,
                 useGpu: parsed.useGpu !== false,
               }
@@ -78,8 +82,10 @@ export class AppBehaviorService {
       if (Result.isSuccess(loaded)) {
         if (loaded.success !== null) {
           this.#keepRunningInBackground = loaded.success.keepRunningInBackground;
+          this.#showInDock = loaded.success.showInDock;
           this.#keepAwake = loaded.success.keepAwake;
           this.#keepAwakeOnBattery = loaded.success.keepAwakeOnBattery;
+          this.#keepAwakeOfferAnswered = loaded.success.keepAwakeOfferAnswered;
           this.#quitGuard = loaded.success.quitGuard;
           this.#useGpu = loaded.success.useGpu;
         }
@@ -90,6 +96,14 @@ export class AppBehaviorService {
 
   get keepRunningInBackground(): boolean {
     return this.#offersBackground && this.#keepRunningInBackground;
+  }
+
+  get hidesDockWithoutWindow(): boolean {
+    return this.#offersDockChoice() && this.#keepRunningInBackground && !this.#showInDock;
+  }
+
+  #offersDockChoice(): boolean {
+    return this.#offersBackground && this.#menuBar;
   }
 
   get keepAwake(): boolean {
@@ -108,8 +122,10 @@ export class AppBehaviorService {
     const preference: AppBehaviorPreference = {
       launchAtLogin: yield* this.#readLoginItem(),
       keepRunningInBackground: this.#offersBackground ? this.#keepRunningInBackground : null,
+      showInDock: this.#offersDockChoice() ? this.#showInDock : null,
       keepAwake: this.#offersKeepAwake ? this.#keepAwake : null,
       keepAwakeOnBattery: this.#offersKeepAwake ? this.#keepAwakeOnBattery : null,
+      keepAwakeOfferAnswered: this.#offersKeepAwake ? this.#keepAwakeOfferAnswered : null,
       quitGuard: this.#offersQuitGuard ? this.#quitGuard : null,
       useGpu: this.#offersGpuChoice ? this.#useGpu : null,
       useGpuAtStart: this.#offersGpuChoice ? this.#useGpuAtStart() : null,
@@ -138,14 +154,22 @@ export class AppBehaviorService {
     if (launchAtLogin !== undefined && loginItem)
       yield* this.#writes.withPermit(Effect.uninterruptible(loginItem.write(launchAtLogin)));
     const keepRunningInBackground = this.#offersBackground ? change.keepRunningInBackground : undefined;
+    const showInDock = this.#offersDockChoice() ? change.showInDock : undefined;
     const keepAwake = this.#offersKeepAwake ? change.keepAwake : undefined;
     const keepAwakeOnBattery = this.#offersKeepAwake ? change.keepAwakeOnBattery : undefined;
+    const keepAwakeOfferAnswered = this.#offersKeepAwake
+      ? keepAwake === undefined
+        ? change.keepAwakeOfferAnswered
+        : true
+      : undefined;
     const quitGuard = this.#offersQuitGuard ? change.quitGuard : undefined;
     const useGpu = this.#offersGpuChoice ? change.useGpu : undefined;
     if (
       keepRunningInBackground !== undefined ||
+      showInDock !== undefined ||
       keepAwake !== undefined ||
       keepAwakeOnBattery !== undefined ||
+      keepAwakeOfferAnswered !== undefined ||
       quitGuard !== undefined ||
       useGpu !== undefined
     ) {
@@ -154,8 +178,10 @@ export class AppBehaviorService {
           Effect.suspend(() => {
             const next = {
               keepRunningInBackground: keepRunningInBackground ?? this.#keepRunningInBackground,
+              showInDock: showInDock ?? this.#showInDock,
               keepAwake: keepAwake ?? this.#keepAwake,
               keepAwakeOnBattery: keepAwakeOnBattery ?? this.#keepAwakeOnBattery,
+              keepAwakeOfferAnswered: keepAwakeOfferAnswered ?? this.#keepAwakeOfferAnswered,
               quitGuard: quitGuard ?? this.#quitGuard,
               useGpu: useGpu ?? this.#useGpu,
             };
@@ -167,8 +193,10 @@ export class AppBehaviorService {
               Effect.tap(() =>
                 Effect.sync(() => {
                   this.#keepRunningInBackground = next.keepRunningInBackground;
+                  this.#showInDock = next.showInDock;
                   this.#keepAwake = next.keepAwake;
                   this.#keepAwakeOnBattery = next.keepAwakeOnBattery;
+                  this.#keepAwakeOfferAnswered = next.keepAwakeOfferAnswered;
                   this.#quitGuard = next.quitGuard;
                   this.#useGpu = next.useGpu;
                 }),

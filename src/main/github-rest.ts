@@ -2,7 +2,6 @@ import type {
   WorkflowGitHubCatalog,
   WorkflowGitHubCloseReason,
   WorkflowGitHubEvent,
-  WorkflowGitHubLabel,
   WorkflowGitHubRepositoryOptions,
 } from "@openbot/contracts/ipc";
 import { WORKFLOW_GITHUB_OPTION_LIMIT } from "@openbot/contracts/ipc";
@@ -11,6 +10,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
 import { Effect, Option } from "effect";
 import { z } from "zod";
+import { type PullCheck, validRepo } from "../backend/follow-ups/sources";
 import type { MessagingAdapterError } from "../backend/messaging/messaging-types";
 import {
   GITHUB_BODY_LIMIT,
@@ -132,7 +132,9 @@ function httpFailure(status: number, body: unknown, rateLimited: boolean): Failu
   return failure("invalid", sourceText("error.workflow.githubRefused", { detail: message }));
 }
 
-export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi {
+export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi & {
+  checkPull(repository: string, number: number): Effect.Effect<PullCheck, Failure>;
+} {
   const tokens = (repository: string) =>
     options.tokens(repository).pipe(
       Effect.mapError(() => failure("notSent", sourceText("error.workflow.githubUnreachable"))),
@@ -185,8 +187,7 @@ export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi 
     const parsed = schema.safeParse(value);
     return parsed.success
       ? Effect.succeed(parsed.data)
-      : // GitHub made the change; only its answer is not as expected.
-        Effect.fail(failure("unreachable", sourceText("error.workflow.githubUnreachable")));
+      : Effect.fail(failure("unreachable", sourceText("error.workflow.githubUnreachable")));
   };
 
   const copyFiles = Effect.fn("GitHubRest.copyFiles")(function* (
@@ -285,7 +286,7 @@ export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi 
     const repo = `/repos/${change.repository}`;
     const item = `${repo}/issues/${change.number ?? 0}`;
     const itemUrl = `https://github.com/${change.repository}/issues/${change.number ?? 0}`;
-    const done = (url: string | null = itemUrl): WorkflowGitHubChangeResult => ({ created: null, url });
+    const done = (): WorkflowGitHubChangeResult => ({ created: null, url: itemUrl });
     switch (change.action) {
       case "comment": {
         const answer = yield* parse(
@@ -359,9 +360,7 @@ export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi 
   ): Effect.fn.Return<WorkflowGitHubRepositoryOptions, Failure> {
     const found = yield* tokens(repository);
     const token = found.bot ?? found.user;
-    const labels: WorkflowGitHubLabel[] = (yield* pages(token, `/repos/${repository}/labels`, labelsSchema)).map(
-      (label) => ({ name: label.name, color: label.color }),
-    );
+    const labels = yield* pages(token, `/repos/${repository}/labels`, labelsSchema);
     const people = (yield* pages(token, `/repos/${repository}/assignees`, assigneesSchema)).map(
       (person) => person.login,
     );
@@ -408,10 +407,19 @@ export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi 
         return (yield* list("issues", "state=all&sort=updated&direction=desc"))
           .filter(isIssue)
           .flatMap((issue) => records(issue.labels).map((label) => shape("issues", "labeled", issue, { label })));
-      case "assigned":
-        return (yield* list("issues", "state=all&sort=updated&direction=desc&assignee=*")).flatMap((item) =>
-          records(item.assignees).map((assignee) => shape(kindOf(item), "assigned", item, { assignee })),
+      case "assigned": {
+        const items = yield* list("issues", "state=all&sort=updated&direction=desc&assignee=*");
+        const pulls = new Map<DynamicRecord, DynamicRecord>();
+        for (const item of items.filter((candidate) => !isIssue(candidate)).slice(0, RECENT_DETAIL_LIMIT)) {
+          const pull = yield* call(token, "GET", `${repo}/pulls/${String(item.number)}`);
+          if (isDynamicRecord(pull)) pulls.set(item, pull);
+        }
+        return items.flatMap((item) =>
+          records(item.assignees).map((assignee) =>
+            shape(kindOf(item), "assigned", pulls.get(item) ?? item, { assignee }),
+          ),
         );
+      }
       case "pr.opened":
         return (yield* list("pulls", "state=all&sort=created&direction=desc")).map((pull) =>
           shape("pull_request", "opened", pull),
@@ -498,7 +506,48 @@ export function createGitHubRest(options: GitHubRestOptions): WorkflowGitHubApi 
     }
   });
 
-  return { attachFiles, change, options: repositoryOptions, recentEvents };
+  const checkPull = Effect.fn("GitHubRest.checkPull")(function* (
+    repository: string,
+    number: number,
+  ): Effect.fn.Return<PullCheck, Failure> {
+    if (!validRepo(repository) || !Number.isSafeInteger(number) || number < 1)
+      return yield* Effect.fail(failure("unreachable", sourceText("error.workflow.githubUnreachable")));
+    const found = yield* tokens(repository);
+    const token = found.bot ?? found.user;
+    const repo = `/repos/${repository}`;
+    const pull = yield* parse(
+      z.object({ state: z.enum(["open", "closed"]), head: z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/i) }) }),
+      yield* call(token, "GET", `${repo}/pulls/${number}`),
+    );
+    if (pull.state === "closed") return { kind: "closed" };
+    const { sha } = pull.head;
+    const suites = yield* parse(
+      z.object({
+        total_count: z.number(),
+        check_suites: z.array(
+          z.object({ status: z.string(), conclusion: z.string().nullable(), head_sha: z.string() }),
+        ),
+      }),
+      yield* call(token, "GET", `${repo}/commits/${sha}/check-suites?per_page=100`),
+    );
+    const current = suites.check_suites.filter((suite) => suite.head_sha === sha && suite.status === "completed");
+    if (
+      current.some(
+        (suite) =>
+          suite.conclusion && ["failure", "timed_out", "action_required", "startup_failure"].includes(suite.conclusion),
+      )
+    )
+      return { kind: "failed", sha };
+    if (
+      !current.length ||
+      current.length !== suites.total_count ||
+      !current.every((suite) => suite.conclusion && ["success", "skipped", "neutral"].includes(suite.conclusion))
+    )
+      return { kind: "pending" };
+    return { kind: "clear" };
+  });
+
+  return { attachFiles, change, options: repositoryOptions, recentEvents, checkPull };
 }
 
 export interface WorkflowGitHubDirectory {

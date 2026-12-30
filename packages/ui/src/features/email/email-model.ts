@@ -1,9 +1,10 @@
+import { joinEmailQuote, splitEmailQuote } from "@openbot/contracts/email-quote";
 import {
   type DraftAttachment,
   type EmailAccount,
   type EmailAccountInput,
+  type EmailAccountRefusal,
   type EmailDetectResult,
-  type EmailErrorCode,
   type EmailFolder,
   type EmailFolderRole,
   type EmailMessage,
@@ -26,10 +27,25 @@ import {
   type EmailTemplateStyle,
   type EmailThreadSummary,
   emailDraftsFolder,
+  emailReplyRecipient,
+  hasEmailFormatting,
   isEmailAddress,
   isEmailDomain,
+  type McpSignInRelayPage,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
+import type { EmailServerDraft } from "@openbot/team-client/email-server-draft";
+import type { EmailSort } from "@openbot/team-client/email-tag-order";
+
+export interface EmailConnectDraft {
+  address: string;
+  username: string;
+  imap: EmailServerDraft;
+  smtp: EmailServerDraft;
+  detected: EmailDetectResult | null;
+  detectedFor: string;
+  servers: boolean;
+}
 
 export const EMAIL_SYSTEM_PLACES = ["inbox", "unread", "starred", "drafts", "sent", "archive"] as const;
 export type EmailSystemPlace = (typeof EMAIL_SYSTEM_PLACES)[number];
@@ -43,6 +59,8 @@ export const EMAIL_FILTERS = ["all", "unread", "attachments"] as const;
 export type EmailFilter = (typeof EMAIL_FILTERS)[number];
 
 export type EmailListItem = EmailThreadSummary & { key: string };
+
+export type EmailLinkForm = "web" | "app";
 
 export type EmailSenderMatch = { address: string } | { domain: string };
 
@@ -63,8 +81,12 @@ export interface EmailData {
   failed: boolean;
   place: EmailPlace;
   accountScope: string | null;
+  allInboxes: boolean;
   query: string;
+  tag: string | null;
+  sort: EmailSort;
   threads: EmailListItem[];
+  unsearchable: string[];
   loading: boolean;
   more: boolean;
   selectedKey: string | null;
@@ -91,6 +113,13 @@ export interface EmailFlagsChange {
   flagged?: boolean;
 }
 
+export interface EmailSignInRelay {
+  page: McpSignInRelayPage | null;
+  open: () => void | Promise<void>;
+  paste: (address: string) => Promise<void>;
+  cancel: () => void;
+}
+
 export interface EmailModel {
   readonly data: EmailData;
   readonly canManage: boolean;
@@ -115,7 +144,11 @@ export interface EmailModel {
   reorderFolders(accountId: string, paths: string[]): void;
   setPlace(place: EmailPlace): void;
   setAccountScope(accountId: string): void;
+  showAllInboxes(): void;
   setQuery(query: string): void;
+  setTagFilter(tagId: string | null): void;
+  clearListing(): void;
+  setSort(sort: EmailSort): void;
   loadMore(): void;
   select(key: string | null): void;
   preview(key: string | null): void;
@@ -137,7 +170,10 @@ export interface EmailModel {
   updateTag(tagId: string, change: { name?: string; hue?: number }): void;
   deleteTag(tagId: string): void;
   detect(address: string): Promise<EmailDetectResult | null>;
-  addAccount(input: EmailAccountInput): Promise<EmailErrorCode | null>;
+  addAccount(input: EmailAccountInput): Promise<EmailAccountRefusal | null>;
+  signIn(address: string, onRelay: (relay: EmailSignInRelay) => void): Promise<string | null>;
+  connectDraft(): EmailConnectDraft | null;
+  keepConnectDraft(draft: EmailConnectDraft | null): void;
   setDefaultAccount(accountId: string | null): Promise<boolean>;
   removeAccount(accountId: string): void;
   renameAccount(accountId: string, name: string): Promise<boolean>;
@@ -156,6 +192,8 @@ export interface EmailModel {
   addFiles(files: readonly File[]): Promise<DraftAttachment[] | null>;
   discardFiles(ids: readonly string[]): void;
   openUrl(url: string): void;
+  readonly canLink: boolean;
+  copyLink(item: EmailListItem, form: EmailLinkForm): void;
 }
 
 export const EMAIL_KEYS = {
@@ -184,21 +222,10 @@ export const EMAIL_FILTER_NAMES = {
   attachments: "email.filter.attachments",
 } as const satisfies Record<EmailFilter, AppTextKey>;
 
-export const EMAIL_ERROR_KEYS = {
-  auth: "error.email.auth",
-  "app-password": "error.email.appPassword",
-  "oauth-only": "error.email.oauthOnly",
-  network: "error.email.network",
-  tls: "error.email.tls",
-  timeout: "error.email.timeout",
-  server: "error.email.server",
-  keywords: "error.email.keywords",
-  duplicate: "error.email.duplicate",
-  limit: "error.email.limit",
-  missing: "error.email.missing",
-  "too-large": "error.email.tooLarge",
-  "files-gone": "error.email.filesGone",
-} as const satisfies Record<EmailErrorCode, AppTextKey>;
+export const EMAIL_SORT_NAMES = {
+  date: "email.sort.date",
+  tags: "email.sort.tags",
+} as const satisfies Record<EmailSort, AppTextKey>;
 
 export const FOLDER_ICONS = [
   "📁",
@@ -276,10 +303,23 @@ export function shownMailboxId(overview: EmailOverview | null | undefined, chose
   return accounts[0]?.id ?? null;
 }
 
+export function listedMailboxId(
+  overview: EmailOverview | null | undefined,
+  scope: { accountScope: string | null; allInboxes: boolean },
+): string | null {
+  if (scope.allInboxes && (overview?.accounts.length ?? 0) > 1) return null;
+  return shownMailboxId(overview, scope.accountScope);
+}
+
 const GREETING = /^(hi|hello|hey|dear)\b[^.!?]*,$/iu;
+
+const OUTLOOK_CONDITION = /(?:<!--|<)!?\[if\s([^\]<>\n]*)\]>(?:<!-->)?|(?:<!--)?(?:<!|<!--)\[endif\](?:--)?>/giu;
 
 export function paragraphsOf(text: string): string[] {
   return text
+    .replace(OUTLOOK_CONDITION, (match, condition?: string) =>
+      condition === undefined || /\bmso\b/iu.test(condition) ? "" : match,
+    )
     .split(/\n\s*\n/u)
     .map((paragraph) => paragraph.trim())
     .filter(Boolean);
@@ -292,16 +332,93 @@ export function snippetOf(text: string): string {
     .replace(/\s+/gu, " ");
 }
 
-export function addressList(text: string): string[] {
-  return text
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
+const RECIPIENT_SEPARATORS = new Set([",", ";", "\n", "\r", "\t"]);
+
+function splitRecipients(text: string): { text: string; comma: boolean }[] {
+  const parts: { text: string; comma: boolean }[] = [];
+  let part = "";
+  let quoted = false;
+  let angled = false;
+  for (const char of text) {
+    if (char === '"' && !angled) quoted = !quoted;
+    else if (char === "<" && !quoted) angled = true;
+    else if (char === ">" && !quoted) angled = false;
+    if (!quoted && !angled && RECIPIENT_SEPARATORS.has(char)) {
+      parts.push({ text: part, comma: char === "," });
+      part = "";
+    } else part += char;
+  }
+  parts.push({ text: part, comma: false });
+  return parts;
 }
 
-export function isAddressList(text: string): boolean {
-  const parts = addressList(text);
-  return parts.length > 0 && parts.every((part) => isEmailAddress(part));
+function isNameBeforeAngled(part: { text: string; comma: boolean }, next: string | undefined): boolean {
+  return part.comma && part.text.trim() !== "" && !part.text.includes("@") && next?.includes("<") === true;
+}
+
+function recipientParts(text: string): string[] {
+  const split = splitRecipients(text);
+  const parts: string[] = [];
+  let name = "";
+  for (const [index, part] of split.entries()) {
+    if (isNameBeforeAngled(part, split[index + 1]?.text)) name += `${part.text},`;
+    else {
+      parts.push(name + part.text);
+      name = "";
+    }
+  }
+  return parts;
+}
+
+function mailtoAddress(value: string): string {
+  const address = value.replace(/^mailto:/iu, "").split("?")[0] ?? "";
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address;
+  }
+}
+
+function bareRecipient(token: string): string {
+  const trimmed = token.trim();
+  const angled = (/<([^<>]*)>/u.exec(trimmed)?.[1] ?? trimmed).trim();
+  const address = /^mailto:/iu.test(angled) ? mailtoAddress(angled) : angled;
+  return address.replace(/^["']+|["']+$/gu, "").trim();
+}
+
+function recipientsOfPart(part: string): string[] {
+  const trimmed = part.trim();
+  if (trimmed === "") return [];
+  if (/<[^<>]*>/u.test(trimmed)) return [bareRecipient(trimmed)];
+  const words = trimmed.split(/\s+/u).map(bareRecipient).filter(Boolean);
+  const addressWords = words.filter((word) => word.includes("@"));
+  return addressWords.length === 0 ? [bareRecipient(trimmed)] : addressWords;
+}
+
+export function recipientsIn(text: string): string[] {
+  return recipientParts(text).flatMap(recipientsOfPart);
+}
+
+export function typedRecipients(text: string): { done: string[]; rest: string } {
+  const parts = recipientParts(text);
+  const rest = parts.pop() ?? "";
+  const done = parts.flatMap(recipientsOfPart);
+  const word = bareRecipient(rest);
+  if (/\s$/u.test(rest) && !rest.includes("<") && !rest.includes('"') && isEmailAddress(word))
+    return { done: [...done, word], rest: "" };
+  return { done, rest };
+}
+
+export function withRecipients(list: readonly string[], added: readonly string[]): string[] {
+  const seen = new Set(list.map((address) => address.toLowerCase()));
+  const next = [...list];
+  for (const address of added) {
+    const key = address.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(address);
+  }
+  return next;
 }
 
 export function recipientCount(lists: readonly (readonly string[])[]): number {
@@ -528,19 +645,6 @@ export function folderLabel(overview: EmailOverview | null, accountId: string, p
   return names.join(" / ");
 }
 
-export const EMAIL_PROVIDER_NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  icloud: "iCloud",
-  yahoo: "Yahoo",
-  aol: "AOL",
-  fastmail: "Fastmail",
-  zoho: "Zoho",
-  gmx: "GMX",
-  outlook: "Outlook",
-  proton: "Proton",
-  privateemail: "Private Email",
-};
-
 const REPLY_PREFIX = /^re:\s/iu;
 
 export function defaultSignatureId(library: EmailTemplateLibrary, accountId: string): string | null {
@@ -559,29 +663,45 @@ export function withSignature(text: string, signature: string): string {
 
 export function resignedText(text: string, before: string, after: string, blank: boolean): string | null {
   if (before.trim() === "") return blank ? withSignature(text, after) : null;
-  const tail = withSignature("", before);
-  return text.endsWith(tail) ? withSignature(text.slice(0, -tail.length), after) : null;
+  const { own, quote } = splitEmailQuote(text);
+  const tail = signatureTail(own, before);
+  return tail === "" ? null : joinEmailQuote(withSignature(own.slice(0, -tail.length), after), quote);
+}
+
+export function signatureTail(text: string, signature: string): string {
+  const tail = withSignature("", signature);
+  return signature.trim() !== "" && splitEmailQuote(text).own.endsWith(tail) ? tail : "";
 }
 
 export function withoutSignature(text: string, signature: string): string {
-  const tail = withSignature("", signature);
-  return signature.trim() !== "" && text.endsWith(tail) ? text.slice(0, -tail.length) : text;
+  const { own } = splitEmailQuote(text);
+  return own.slice(0, own.length - signatureTail(own, signature).length);
+}
+
+export function hasMailText(text: string, signature: string): boolean {
+  return withoutSignature(text, signature).trim() !== "" || splitEmailQuote(text).quote !== "";
+}
+
+export function replacedSignature(text: string, signature: string): string {
+  return joinEmailQuote(withSignature(bodyBeforeSignature(text).trimEnd(), signature), splitEmailQuote(text).quote);
 }
 
 const SIGNATURE_LINE = /^--[ \t]*$/u;
 
 export function bodyBeforeSignature(text: string): string {
-  const lines = text.split("\n");
+  const { own } = splitEmailQuote(text);
+  const lines = own.split("\n");
   const delimiter = lines.findLastIndex((line) => SIGNATURE_LINE.test(line));
-  return delimiter === -1 ? text : lines.slice(0, delimiter).join("\n");
+  return delimiter === -1 ? own : lines.slice(0, delimiter).join("\n");
 }
 
 export function restoredDraftText(restored: string, newer: string): string {
   const newerBody = bodyBeforeSignature(newer).trim();
   if (newerBody === "") return restored;
   const restoredBody = bodyBeforeSignature(restored).trimEnd();
-  if (restoredBody.trim() === "" || restoredBody.trim() === newerBody) return newer;
-  return `${restoredBody}\n\n${newer.trimStart()}`;
+  const quote = splitEmailQuote(newer).quote === "" ? splitEmailQuote(restored).quote : "";
+  if (restoredBody.trim() === "" || restoredBody.trim() === newerBody) return joinEmailQuote(newer, quote);
+  return joinEmailQuote(`${restoredBody}\n\n${newer.trimStart()}`, quote);
 }
 
 export function restoredDraftList<T>(restored: readonly T[], newer: readonly T[], id: (item: T) => string): T[] {
@@ -643,7 +763,8 @@ export function newestDraft(messages: readonly EmailMessage[]): EmailMessage | u
 }
 
 export function editableDraft(message: EmailMessage | undefined): EmailMessage | undefined {
-  return message && message.attachments.length === 0 && !message.truncated ? message : undefined;
+  if (!message || message.attachments.length > 0 || message.truncated || hasEmailFormatting(message)) return undefined;
+  return message;
 }
 
 export function validAddresses(list: readonly string[]): string[] {
@@ -654,7 +775,7 @@ export function replyTarget(item: EmailListItem, messages: readonly EmailMessage
   const incoming = [...messages].reverse().find((message) => !message.outgoing);
   const last = messages.at(-1);
   return {
-    to: incoming?.from ?? item.from,
+    to: incoming ? emailReplyRecipient(incoming) : item.from,
     subject: replySubject(last?.subject ?? item.subject),
     replyTo: last?.ref ?? item.refs.at(-1) ?? null,
   };

@@ -14,4 +14,8 @@ export const messages = {
   "error.app.finishLocalTest": "請先完成本機測試，再切換顯示器。",
   "error.app.windowBlockedBySecuritySoftware":
     "這台電腦上的安全軟體可能停止了 OpenBot 視窗。請在安全軟體（例如 Kaspersky）中將 OpenBot.exe 新增為受信任的應用程式，然後重新啟動 OpenBot。",
+  "error.app.fileWindowUnavailable":
+    "OpenBot 無法開啟檔案視窗，因為這個 Linux 桌面無法載入該視窗的圖片。請安裝或修復 bubblewrap，並安裝帶檔案選擇器的桌面門戶，例如 xdg-desktop-portal-gtk，然後重新啟動 OpenBot。",
+  "error.app.serverUrlInvalid": "帳戶服務 URL 必須是 https: 地址，或在此電腦上是 http: 地址。",
+  "error.app.serverUrlSignalInvalid": "Signal URL 必須是不含使用者名稱和密碼的 wss: 地址。",
 } as const satisfies PartialTranslation<typeof source>;

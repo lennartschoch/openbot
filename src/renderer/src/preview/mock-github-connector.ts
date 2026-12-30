@@ -4,65 +4,81 @@ import {
   type GitHubConnectorStatus,
 } from "@openbot/contracts/ipc";
 import type { GitHubConnectorPort } from "../features/connectors/github-connector-port";
+import { createMockStatus } from "./mock-support";
 
 const MOCK_CODE_MS = 800;
 const MOCK_SIGN_IN_MS = 4_000;
 
-const DISCONNECTED: GitHubConnectorStatus = { ...DISCONNECTED_GITHUB_CONNECTOR, available: true };
+const MOCK_LOGINS = ["octocat", "hubot", "monalisa"];
+
+const DISCONNECTED: GitHubConnectorStatus = { ...DISCONNECTED_GITHUB_CONNECTOR, available: true, accounts: [] };
+
+function connectedStatus(logins: readonly string[]): GitHubConnectorStatus {
+  if (logins.length === 0) return DISCONNECTED;
+  return {
+    ...DISCONNECTED,
+    state: "connected",
+    login: logins[0] ?? null,
+    accounts: logins.map((login) => ({ login, avatarUrl: null, state: "connected" })),
+  };
+}
+
+function nextLogin(logins: readonly string[]): string {
+  return MOCK_LOGINS.find((login) => !logins.includes(login)) ?? `octo-${logins.length + 1}`;
+}
 
 export function createMockGitHubConnector(): GitHubConnectorDesktopApi {
-  let status = DISCONNECTED;
+  const status = createMockStatus(DISCONNECTED);
+  let logins: readonly string[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
-  const listeners = new Set<(status: GitHubConnectorStatus) => void>();
-  const set = (next: GitHubConnectorStatus): GitHubConnectorStatus => {
-    status = next;
-    for (const listener of listeners) listener({ ...status });
-    return { ...status };
-  };
   const stopTimer = () => {
     attempt += 1;
     if (timer) clearTimeout(timer);
     timer = null;
   };
   const api: GitHubConnectorPort = {
-    status: async () => ({ ...status }),
+    status: async () => status.get(),
     connect: async () => {
       stopTimer();
       const current = attempt;
-      const waiting = set({ ...DISCONNECTED, state: "pending", login: status.login });
+      const waiting = status.set({ ...status.get(), state: "pending", userCode: null, verificationUri: null });
       await new Promise<void>((resolve) => setTimeout(resolve, MOCK_CODE_MS));
-      if (current !== attempt) return { ...status };
+      if (current !== attempt) return status.get();
       timer = setTimeout(() => {
         timer = null;
-        set({ ...DISCONNECTED, state: "connected", login: "octocat" });
+        logins = [...logins, nextLogin(logins)];
+        status.set(connectedStatus(logins));
       }, MOCK_SIGN_IN_MS);
-      return set({ ...waiting, userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" });
+      return status.set({ ...waiting, userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" });
     },
     cancel: async () => {
       stopTimer();
-      return set(DISCONNECTED);
+      return status.set(connectedStatus(logins));
     },
     disconnect: async () => {
       stopTimer();
-      return set(DISCONNECTED);
+      logins = [];
+      return status.set(DISCONNECTED);
+    },
+    disconnectAccount: async (login) => {
+      stopTimer();
+      logins = logins.filter((known) => known !== login);
+      return status.set(connectedStatus(logins));
     },
     repositories: async () =>
-      status.state === "connected"
+      status.get().state === "connected"
         ? {
-            repositories: [
-              { fullName: "octocat/hello-world", private: false },
-              { fullName: "octocat/private-notes", private: true },
-            ],
-            total: 2,
+            repositories: logins.flatMap((login) => [
+              { fullName: `${login}/hello-world`, private: false },
+              { fullName: `${login}/private-notes`, private: true },
+            ]),
+            total: logins.length * 2,
           }
         : { repositories: [], total: 0 },
     openVerification: async () => undefined,
     openInstall: async () => undefined,
-    onChanged: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    onChanged: status.onChanged,
   };
   return {
     ...api,
@@ -70,6 +86,7 @@ export function createMockGitHubConnector(): GitHubConnectorDesktopApi {
     hostConnect: api.connect,
     hostCancel: api.cancel,
     hostDisconnect: api.disconnect,
+    hostDisconnectAccount: api.disconnectAccount,
     hostRepositories: api.repositories,
     hostOpenVerification: api.openVerification,
     hostOpenInstall: api.openInstall,

@@ -7,9 +7,10 @@ import type {
 } from "@openbot/contracts/ipc";
 import { Effect, Schema } from "effect";
 import type { AgentStore } from "../agent-store";
-import { type ConversationMarkerExclusions, ConversationReadStore } from "../conversation-read-store";
+import { ConversationReadStore } from "../conversation-read-store";
 import { mergeConversationSnapshots } from "../conversation-snapshots";
-import type { ConversationPageOptions } from "../database/conversation-queries";
+import type { ConversationMarkerExclusions, ConversationPageOptions } from "../database/conversation-queries";
+import { cloneConversationSnapshot } from "../database/conversation-writer";
 import { causeHelpers } from "../effect-boundary";
 import type { ConversationRuntime } from "./conversation-runtime";
 import type { MailboxSync } from "./mailbox-sync";
@@ -33,6 +34,7 @@ export class ConversationReader {
   readonly #mailboxSync: MailboxSync;
   readonly #reads: ConversationReadStore;
   readonly #hooks: ConversationReaderHooks;
+  readonly #markedUnread = new Set<string>();
 
   constructor(options: ConversationReaderOptions) {
     this.#store = options.store;
@@ -42,8 +44,12 @@ export class ConversationReader {
     this.#hooks = options.hooks;
   }
 
+  #existingAgent(id: string) {
+    return this.#store.existing(id).pipe(toConversationReadFailed);
+  }
+
   readonly read = Effect.fn("ConversationReader.read")(function* (this: ConversationReader, agentId: string) {
-    const agent = yield* this.#store.existing(agentId).pipe(toConversationReadFailed);
+    const agent = yield* this.#existingAgent(agentId);
     return yield* readerStep(() => {
       this.#hooks.saveStreamedText(agentId);
       const persisted = this.#store.database.readConversation(agentId, agent.threadId);
@@ -51,7 +57,7 @@ export class ConversationReader {
       const snapshot = live?.activeTurnId ? mergeConversationSnapshots(persisted, live) : persisted;
       this.#mailboxSync.syncMailboxMessages(snapshot);
       this.#conversation.setSnapshot(agentId, snapshot);
-      return structuredClone(snapshot);
+      return cloneConversationSnapshot(snapshot);
     });
   }, Effect.uninterruptible);
 
@@ -74,13 +80,24 @@ export class ConversationReader {
     this.#mailboxSync.reconcilePersistedMailboxMessages(agent);
   }
 
+  readonly readHeaderFor = Effect.fn("ConversationReader.readHeaderFor")(function* (
+    this: ConversationReader,
+    agentId: string,
+  ) {
+    const agent = yield* this.#existingAgent(agentId);
+    return yield* readerStep(() => {
+      this.#preparePage(agent);
+      return this.#store.database.readConversationHeader(agentId, agent.threadId);
+    });
+  }, Effect.uninterruptible);
+
   readonly readMetadataFor = Effect.fn("ConversationReader.readMetadataFor")(function* (
     this: ConversationReader,
     agentId: string,
     memberId: string,
     options: ConversationMarkerExclusions,
   ) {
-    const agent = yield* this.#store.existing(agentId).pipe(toConversationReadFailed);
+    const agent = yield* this.#existingAgent(agentId);
     return yield* readerStep(() => {
       this.#preparePage(agent);
       return {
@@ -98,7 +115,7 @@ export class ConversationReader {
     limit = 50,
     options: ConversationPageOptions = {},
   ) {
-    const agent = yield* this.#store.existing(agentId).pipe(toConversationReadFailed);
+    const agent = yield* this.#existingAgent(agentId);
     return yield* readerStep(() => {
       this.#preparePage(agent);
       const page = this.#store.database.readConversationPage(agentId, agent.threadId, anchor, limit, options);
@@ -149,6 +166,27 @@ export class ConversationReader {
     return this.#reads.markReadForThread(memberId, threadId, throughMessageId, options);
   }
 
+  keepTurnsRead(agentId: string, turnIds: readonly string[], waitingSince: string | null): void {
+    const threadId = this.#store.get(agentId)?.threadId;
+    if (!threadId) return;
+    const members = this.#reads.markTurnsRead(threadId, turnIds, waitingSince, (memberId) =>
+      this.#markedUnread.has(unreadMarkKey(threadId, memberId)),
+    );
+    if (members.length === 0) return;
+    const revision = this.#store.database.readConversationRevision(agentId, threadId);
+    for (const memberId of members) this.#hooks.emit({ type: "conversation-invalidated", agentId, revision }, memberId);
+  }
+
+  keepThreadTurnsRead(
+    agentId: string,
+    threadId: string,
+    turnIds: readonly string[],
+    waitingSince: string | null,
+  ): void {
+    for (const memberId of this.#reads.markTurnsRead(threadId, turnIds, waitingSince, () => false))
+      this.#hooks.emit({ type: "agent-thread-reads-changed", agentId }, memberId);
+  }
+
   readonly markRead = Effect.fn("ConversationReader.markRead")(function* (
     this: ConversationReader,
     agentId: string,
@@ -156,10 +194,11 @@ export class ConversationReader {
     throughMessageId: string | null,
     options: ConversationMarkerExclusions = {},
   ) {
-    const agent = yield* this.#store.existing(agentId).pipe(toConversationReadFailed);
+    const agent = yield* this.#existingAgent(agentId);
     return yield* readerStep(() => {
       const previous = this.#reads.readStateForThread(memberId, agent.threadId, options).throughMessageId;
       const state = this.#reads.markReadForThread(memberId, agent.threadId, throughMessageId, options);
+      if (agent.threadId) this.#markedUnread.delete(unreadMarkKey(agent.threadId, memberId));
       if (state.throughMessageId !== previous) {
         this.#hooks.emit(
           {
@@ -181,9 +220,10 @@ export class ConversationReader {
     fromMessageId: string | null = null,
     options: ConversationMarkerExclusions = {},
   ) {
-    const agent = yield* this.#store.existing(agentId).pipe(toConversationReadFailed);
+    const agent = yield* this.#existingAgent(agentId);
     return yield* readerStep(() => {
       const state = this.#reads.markUnreadForThread(memberId, agent.threadId, fromMessageId, options);
+      if (agent.threadId) this.#markedUnread.add(unreadMarkKey(agent.threadId, memberId));
       this.#hooks.emit(
         {
           type: "conversation-invalidated",
@@ -195,6 +235,10 @@ export class ConversationReader {
       return state;
     });
   }, Effect.uninterruptible);
+}
+
+function unreadMarkKey(threadId: string, memberId: string): string {
+  return `${threadId}:${memberId}`;
 }
 
 class ConversationReadFailed extends Schema.TaggedError<ConversationReadFailed>()("ConversationReadFailed", {

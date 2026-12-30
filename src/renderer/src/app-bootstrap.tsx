@@ -1,17 +1,26 @@
 import type { MarketplaceListingLink } from "@openbot/contracts/marketplace-links";
-import { createEffect, flush, onSettled } from "solid-js";
+import type { McpInstallRequest } from "@openbot/contracts/mcp-install-links";
+import { createEffect, flush, onSettled, Show } from "solid-js";
 import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
 import { useSetup } from "./features/onboarding/onboarding-context";
 import { useServers } from "./features/servers/servers-context";
 import { useSettings } from "./features/settings/settings-context";
+import { SelectionSpeechHost } from "./features/speech/SelectionSpeechHost";
+import { WisperHost } from "./features/wisper/WisperHost";
 
 export function AppBootstrap() {
-  const { centralAuth } = useAuth();
+  const { centralAuth, visibleSignedInAccount } = useAuth();
   const { setupState, pendingInviteUrl, setPendingInviteUrl } = useSetup();
   const { setJoinServerOpen } = useServers();
-  const { setPendingAgentTemplateId, setPendingPluginSlug, setPendingMarketplaceListing, setSkillsMarketplaceOpen } =
-    useSettings();
+  const {
+    setPendingAgentTemplateId,
+    setPendingPluginSlug,
+    setPendingMarketplaceListing,
+    setPendingMcpInstallRequest,
+    setSkillsMarketplaceOpen,
+    openAppSettingRow,
+  } = useSettings();
 
   onSettled(() => {
     const receiveInvite = (inviteUrl: string) => {
@@ -20,33 +29,29 @@ export function AppBootstrap() {
         if (setupState()?.completed === true && centralAuth().status === "signed_in") setJoinServerOpen(true);
       });
     };
-    const unsubscribeInvite = appPort().servers.onInvite((inviteUrl) => {
-      receiveInvite(inviteUrl);
-    });
+    const unsubscribeInvite = appPort().servers.onInvite(receiveInvite);
     const receivePluginSlug = (slug: string) => {
       flush(() => {
         setPendingPluginSlug(slug);
         setSkillsMarketplaceOpen(true);
       });
     };
-    const unsubscribePlugin = appPort().plugins.onOpenListing((slug) => {
-      receivePluginSlug(slug);
-    });
+    const unsubscribePlugin = appPort().plugins.onOpenListing(receivePluginSlug);
     const receiveMarketplaceListing = (link: MarketplaceListingLink) => {
       flush(() => {
         setPendingMarketplaceListing(link);
         setSkillsMarketplaceOpen(true);
       });
     };
-    const unsubscribeMarketplace = appPort().marketplace.onOpenListing((link) => {
-      receiveMarketplaceListing(link);
-    });
+    const unsubscribeMarketplace = appPort().marketplace.onOpenListing(receiveMarketplaceListing);
+    const receiveMcpInstall = (request: McpInstallRequest) => {
+      flush(() => setPendingMcpInstallRequest(request));
+    };
+    const unsubscribeMcpInstall = appPort().marketplace.onOpenMcpInstall(receiveMcpInstall);
     const receiveAgentTemplate = (id: string) => {
       flush(() => setPendingAgentTemplateId(id));
     };
-    const unsubscribeAgentTemplate = appPort().agentTemplates.onOpenLink((id) => {
-      receiveAgentTemplate(id);
-    });
+    const unsubscribeAgentTemplate = appPort().agentTemplates.onOpenLink(receiveAgentTemplate);
     void appPort()
       .servers.takePendingInvite()
       .then((inviteUrl) => inviteUrl && receiveInvite(inviteUrl))
@@ -60,6 +65,10 @@ export function AppBootstrap() {
       .then((link) => link && receiveMarketplaceListing(link))
       .catch(() => undefined);
     void appPort()
+      .marketplace.takePendingMcpInstall()
+      .then((request) => request && receiveMcpInstall(request))
+      .catch(() => undefined);
+    void appPort()
       .agentTemplates.takePendingLink()
       .then((id) => id && receiveAgentTemplate(id))
       .catch(() => undefined);
@@ -67,6 +76,7 @@ export function AppBootstrap() {
       unsubscribeInvite();
       unsubscribePlugin();
       unsubscribeMarketplace();
+      unsubscribeMcpInstall();
       unsubscribeAgentTemplate();
     };
   });
@@ -84,5 +94,12 @@ export function AppBootstrap() {
     },
   );
 
-  return null;
+  return (
+    <Show when={visibleSignedInAccount() && setupState()?.completed}>
+      <SelectionSpeechHost
+        onOpenSettings={() => openAppSettingRow("read-aloud", "settings.shortcuts.command.readSelection")}
+      />
+      <WisperHost />
+    </Show>
+  );
 }

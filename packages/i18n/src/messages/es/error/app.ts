@@ -11,10 +11,12 @@ export const messages = {
   "error.app.remoteIdentityUnavailable": "La identidad del host remoto no está disponible.",
   "error.app.iceServersMissing": "Remote Signal aún no ha proporcionado servidores ICE.",
   "error.app.finishLocalTest": "Termina la prueba local antes de cambiar de pantalla.",
+  "error.app.windowBlockedBySecuritySoftware":
+    "Es probable que el software de seguridad de este ordenador haya detenido la ventana de OpenBot. En tu software de seguridad, por ejemplo Kaspersky, añade OpenBot.exe como aplicación de confianza. Después, vuelve a iniciar OpenBot.",
+  "error.app.fileWindowUnavailable":
+    "OpenBot no puede abrir una ventana de archivos porque este escritorio Linux no puede cargar sus imágenes. Instala o repara bubblewrap e instala un portal de escritorio con selector de archivos, por ejemplo xdg-desktop-portal-gtk. Después, reinicia OpenBot.",
   "error.app.serverUrlInvalid":
     "La URL del servicio de cuentas debe ser una dirección https:, o una dirección http: en este equipo.",
   "error.app.serverUrlSignalInvalid":
     "La URL de Signal debe ser una dirección wss: sin nombre de usuario ni contraseña.",
-  "error.app.windowBlockedBySecuritySoftware":
-    "Es probable que el software de seguridad de este ordenador haya detenido la ventana de OpenBot. En tu software de seguridad, por ejemplo Kaspersky, añade OpenBot.exe como aplicación de confianza. Después, vuelve a iniciar OpenBot.",
 } as const satisfies PartialTranslation<typeof source>;

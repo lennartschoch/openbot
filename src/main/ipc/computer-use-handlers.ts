@@ -5,11 +5,13 @@ import type { CuaDriverRuntime } from "../cua-driver-runtime";
 import { MAC_PERMISSION_URLS } from "../mac-permission-urls";
 import { parseMacPermission } from "./app-inputs";
 import { authorizedHandler, eventHandler, handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
+import { booleanPayload } from "./validation";
 
 const logger = createOpenBotLogger("computer-use");
 
 export interface ComputerUseIpcDependencies {
-  cuaDriver: Pick<CuaDriverRuntime, "state">;
+  cuaDriver: Pick<CuaDriverRuntime, "state" | "setBrowserProfileAccess">;
+  mainRendererIds: () => ReadonlySet<number>;
   hasScreenRecordingAccess: () => boolean;
   openExternal: (url: string) => Promise<void>;
   permissionHelp: Pick<
@@ -20,6 +22,7 @@ export interface ComputerUseIpcDependencies {
 
 export function computerUseIpcHandlers({
   cuaDriver,
+  mainRendererIds,
   hasScreenRecordingAccess,
   openExternal,
   permissionHelp,
@@ -28,6 +31,18 @@ export function computerUseIpcHandlers({
   return {
     computerUse: {
       getState: handler(state),
+      setBrowserProfileAccess: authorizedHandler(
+        (event) => {
+          if (
+            !event.senderFrame ||
+            event.senderFrame !== event.sender.mainFrame ||
+            !mainRendererIds().has(event.sender.id)
+          )
+            throw new Error("Expected the main window.");
+        },
+        booleanPayload("Expected browser profile access."),
+        (_event, enabled) => runCauseEffect(cuaDriver.setBrowserProfileAccess(enabled)),
+      ),
       hasScreenRecordingAccess: handler(hasScreenRecordingAccess),
       reopenPermissionPane: payloadHandler(parseMacPermission, (permission) =>
         openExternal(MAC_PERMISSION_URLS[permission]),
@@ -49,10 +64,7 @@ export function computerUseIpcHandlers({
             throw new Error("Expected the permission help window.");
           }
         },
-        (value) => {
-          if (typeof value !== "boolean") throw new Error("Expected permission guide visibility.");
-          return value;
-        },
+        booleanPayload("Expected permission guide visibility."),
         (_event, visible) => permissionHelp.setGuideVisible(visible),
       ),
       closePermissionHelp: handler(async () => {

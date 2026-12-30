@@ -1,6 +1,6 @@
 // Authelia OIDC relying-party helpers. Authorization code + PKCE, then verify the ID token.
 
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { createRemoteJWKSet, type JWTPayload, jwtVerify } from "jose";
 
 export interface OidcMetadata {
   issuer: string;
@@ -10,6 +10,43 @@ export interface OidcMetadata {
 }
 
 const discovered = new Map<string, Promise<OidcMetadata>>();
+
+interface OidcDiscoveryDocument {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  jwks_uri: string;
+}
+
+interface OidcTokenResponse {
+  id_token: string;
+}
+
+function isOidcDiscoveryDocument(value: unknown): value is OidcDiscoveryDocument {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "issuer" in value &&
+    typeof value.issuer === "string" &&
+    "authorization_endpoint" in value &&
+    typeof value.authorization_endpoint === "string" &&
+    "token_endpoint" in value &&
+    typeof value.token_endpoint === "string" &&
+    "jwks_uri" in value &&
+    typeof value.jwks_uri === "string"
+  );
+}
+
+function isOidcTokenResponse(value: unknown): value is OidcTokenResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "id_token" in value &&
+    typeof value.id_token === "string"
+  );
+}
 
 export async function discover(issuer: string): Promise<OidcMetadata> {
   const cached = discovered.get(issuer);
@@ -21,20 +58,14 @@ export async function discover(issuer: string): Promise<OidcMetadata> {
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`OIDC discovery failed (${response.status}) at ${url}.`);
-    const doc = (await response.json()) as Record<string, unknown>;
-    const issuerValue = doc.issuer;
-    const authorizationEndpoint = doc.authorization_endpoint;
-    const tokenEndpoint = doc.token_endpoint;
-    const jwksUri = doc.jwks_uri;
-    if (
-      typeof issuerValue !== "string" ||
-      typeof authorizationEndpoint !== "string" ||
-      typeof tokenEndpoint !== "string" ||
-      typeof jwksUri !== "string"
-    ) {
-      throw new Error("OIDC discovery document is incomplete.");
-    }
-    return { issuer: issuerValue, authorizationEndpoint, tokenEndpoint, jwksUri };
+    const doc = await response.json();
+    if (!isOidcDiscoveryDocument(doc)) throw new Error("OIDC discovery document is incomplete.");
+    return {
+      issuer: doc.issuer,
+      authorizationEndpoint: doc.authorization_endpoint,
+      tokenEndpoint: doc.token_endpoint,
+      jwksUri: doc.jwks_uri,
+    };
   })();
   discovered.set(issuer, promise);
   promise.catch(() => discovered.delete(issuer));
@@ -104,9 +135,9 @@ export async function redeemCode(
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`OIDC token exchange failed (${response.status}).`);
-  const tokens = (await response.json()) as Record<string, unknown>;
+  const tokens = await response.json();
+  if (!isOidcTokenResponse(tokens)) throw new Error("OIDC token response has no id_token.");
   const idToken = tokens.id_token;
-  if (typeof idToken !== "string") throw new Error("OIDC token response has no id_token.");
 
   const jwks = createRemoteJWKSet(new URL(metadata.jwksUri));
   const { payload } = await jwtVerify(idToken, jwks, {

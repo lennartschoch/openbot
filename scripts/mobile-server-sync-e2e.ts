@@ -5,20 +5,28 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CHANNEL_CHATS_CAPABILITY, type ConversationMessage, type ConversationPage } from "@openbot/contracts/ipc";
-import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
-import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import { defaultFollowUpPreferences } from "@openbot/contracts/follow-up-preferences";
 import {
-  TEAM_APP_VERSION_HEADER,
-  TEAM_CAPABILITIES_HEADER,
-  TEAM_PROTOCOL_V1_WEBSOCKET,
-  TEAM_PROTOCOL_VERSION_HEADER,
-} from "@openbot/contracts/team-protocol";
+  type AgentEvent,
+  type CentralAuthUser,
+  CHANNEL_CHATS_CAPABILITY,
+  type ConversationMessage,
+  type ConversationPage,
+} from "@openbot/contracts/ipc";
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import { TEAM_PROTOCOL_V1_WEBSOCKET } from "@openbot/contracts/team-protocol";
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
-import { encodeTeamCapabilitiesV10 } from "@openbot/contracts/team-protocol/current";
+import { AGENT_SETUP_GUIDE_CAPABILITY } from "@openbot/contracts/team-protocol/current";
+import {
+  FOLLOW_UPS_CAPABILITY,
+  type FollowUpsEvent,
+  followUpsEvent,
+} from "@openbot/contracts/team-protocol/follow-ups-v1";
 import { AGENTS_SYNC_COLLECTION, CHANNELS_SYNC_COLLECTION } from "@openbot/contracts/team-protocol/sync-collections";
 import {
   AGENT_MESSAGES_SYNC_LOG,
+  CHANNEL_MESSAGES_SYNC_LOG,
   CONVERSATION_PAGE_META_SYNC_COLLECTION,
 } from "@openbot/contracts/team-protocol/sync-logs";
 import {
@@ -28,11 +36,21 @@ import {
   type SyncServerMessage,
   syncName,
 } from "@openbot/contracts/team-protocol/sync-v1";
-import { TEAM_ABSENT_CAPABILITIES_HEADER, TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
+import { TEAM_OPEN_PROVIDERS_CAPABILITY } from "@openbot/contracts/team-protocol/v8";
+import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { WORKFLOWS_ROUTES } from "@openbot/contracts/team-protocol/workflows-v1";
+import { createFormat } from "@openbot/i18n";
+import {
+  requestFollowUpServer,
+  requestFollowUpStatus,
+  requestFollowUps,
+  withFollowUpTopic,
+} from "@openbot/team-client/follow-ups";
+import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
 import { plugin } from "bun";
 import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { type QueryScope, queryKeys } from "../apps/mobile/src/features/workspace/model/query-keys";
+import { queryClient as client } from "../apps/mobile/src/shared/lib/query-client";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
@@ -40,9 +58,13 @@ import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
 import type { AgentAccessState } from "../src/main/agent-access-store";
-import type { TeamApiAgentAccess, TeamApiBrowser } from "../src/main/team-api/dependencies";
+import { decodeCentralAuthUser } from "../src/main/central-auth-records";
+import type { TeamApiAgentAccess } from "../src/main/team-api/dependencies";
 import { TeamApiServer } from "../src/main/team-api-server";
 import { TeamStore } from "../src/main/team-store";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { idleAgentBrowser, idleTeamBrowser, unusedInCheck } from "./provider-fakes/host";
+import { createTeamApiCall, login, record, text } from "./team-api-test-client";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", "mobile-server-sync-e2e");
@@ -52,7 +74,12 @@ const HOST_VERSION = "0.0.0-e2e";
 const OWNER = { username: "owner-user", password: "owner-password-123" };
 const SERVER = "mobile-server-sync-e2e";
 const STEP_DEADLINE_MS = 30_000;
-const CAPABILITIES = [CHANNEL_CHATS_CAPABILITY];
+const CAPABILITIES = [
+  CHANNEL_CHATS_CAPABILITY,
+  FOLLOW_UPS_CAPABILITY,
+  TEAM_OPEN_PROVIDERS_CAPABILITY,
+  AGENT_SETUP_GUIDE_CAPABILITY,
+];
 const SYNC_CAPABILITIES = [...CAPABILITIES, SYNC_CAPABILITY];
 const BASE_TIME = Date.UTC(2026, 11, 1, 10, 0, 0);
 const BULK_MESSAGES = 100;
@@ -61,11 +88,36 @@ const LOG_ROWS = 100;
 const MAX_REFUSED_MESSAGES = 3;
 const CACHED_COLLECTIONS: ReadonlySet<string> = new Set([AGENTS_SYNC_COLLECTION.name, CHANNELS_SYNC_COLLECTION.name]);
 const require = createRequire(import.meta.url);
+const storedAccount = new Map<string, string>();
+const authRequests: string[] = [];
 
 plugin({
   name: "mobile-server-sync-boundaries",
   setup(build) {
     build.onResolve({ filter: /^@\// }, ({ path }) => ({ path: require.resolve(join(MOBILE_SRC, path.slice(2))) }));
+    build.module("expo-web-browser", () => ({ loader: "object", exports: { openAuthSessionAsync: unusedInCheck } }));
+    for (const name of ["expo-device", "expo-crypto", "expo-secure-store"])
+      build.module(name, () => ({ loader: "object", exports: {} }));
+    build.onLoad({ filter: /locked-keychain\.ts$/ }, () => ({
+      loader: "object",
+      exports: {
+        getItemAsync: async (key: string) => storedAccount.get(key) ?? null,
+        deleteItemAsync: async (key: string) => storedAccount.delete(key),
+      },
+    }));
+    build.onLoad({ filter: /logged-fetch\.ts$/ }, () => ({
+      loader: "object",
+      exports: {
+        fetch: async (_url: string, init: RequestInit) => {
+          authRequests.push(init.method ?? "GET");
+          return new Response(null, { status: 204 });
+        },
+      },
+    }));
+    build.onLoad({ filter: /shared[/\\]lib[/\\]text\.ts$/ }, () => ({
+      loader: "object",
+      exports: { currentText: () => ({ t: (key: string) => key, format: createFormat("en") }) },
+    }));
   },
 });
 
@@ -106,6 +158,7 @@ interface MobileSync {
   seedCollection(serverId: string, name: string, entries: readonly SeedEntry[]): void;
   seedLog(serverId: string, name: string, checkpoint: SeedLog): void;
   collectionVersions(serverId: string, names?: ReadonlySet<string> | null): ReadonlyMap<string, readonly SeedEntry[]>;
+  retainLogs(serverId: string, spec: { readonly name: string }, params: ReadonlySet<string>): void;
   logCheckpoints(serverId: string): ReadonlyMap<string, SeedLog>;
   noteWrite(serverId: string, method: string, path: string): void;
   settle(serverId: string, scope: "workflows" | "messages" | "channels" | "workspace"): Promise<boolean>;
@@ -135,13 +188,6 @@ interface MessageLogsModule {
   ): ConversationLogs;
 }
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
 interface Link {
   readonly sent: SyncClientMessage[];
   readonly received: SyncServerMessage[];
@@ -157,7 +203,7 @@ interface Mark {
   received: number;
 }
 
-const report: { passed: boolean; steps: Step[] } = { passed: false, steps: [] };
+const report: { passed: boolean; steps: E2eStep[] } = { passed: false, steps: [] };
 const wakers = new Set<() => void>();
 
 function wake(): void {
@@ -176,107 +222,15 @@ function waitFor(ready: () => boolean): Promise<void> {
   });
 }
 
-function deferred<Value>(): { promise: Promise<Value>; resolve(value: Value): void; reject(error: unknown): void } {
-  let resolvePromise: (value: Value) => void = () => {};
-  let rejectPromise: (error: unknown) => void = () => {};
-  const promise = new Promise<Value>((resolveValue, rejectValue) => {
-    resolvePromise = resolveValue;
-    rejectPromise = rejectValue;
-  });
-  return { promise, resolve: resolvePromise, reject: rejectPromise };
-}
-
-async function step<T>(name: string, run: () => Promise<T>, summarize: (value: T) => unknown = (value) => value) {
-  process.stdout.write(`- ${name}\n`);
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const value = await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`No result within ${STEP_DEADLINE_MS} ms.`)), STEP_DEADLINE_MS);
-      }),
-    ]);
-    report.steps.push({ name, passed: true, detail: summarize(value) });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-function record(value: unknown, label: string): DynamicRecord {
-  assert.ok(isDynamicRecord(value), `${label} is not an object.`);
-  return value;
-}
-
-function text(value: unknown, label: string): string {
-  assert.equal(typeof value, "string", `${label} is not text.`);
-  return String(value);
-}
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
-  getControlState: () => ({ sessions: [] }),
-  open: unused,
-  activate: unused,
-  navigate: unused,
-  reload: unused,
-  stop: unused,
-  answerPermission: unused,
-  takeUserControl: unused,
-  startTeach: unused,
-  stopTeach: () => [],
-  releaseUserControl: () => {},
-  releaseUserControlHeldBy: () => {},
-  releaseUserControlRefused: () => {},
-  close: unused,
-  capturePreview: unused,
-  setVisible: unused,
-  getDisplayState: () => ({ tabs: [], activeTabId: null }),
-  loadUrl: unused,
-  isPrivate: () => false,
-  startView: unused,
-  dispatchViewInput: unused,
-  copyViewSelection: unused,
-  answerViewDialog: unused,
-  importSignIn: unused,
-  answerHttpSignIn: unused,
-  changeElementNotes: unused,
-  takeElementNotes: unused,
-};
+const step = makeStep(report.steps, { deadlineMs: STEP_DEADLINE_MS });
 
 const accessLevels: AgentAccessState = { revision: 0, everyone: {}, roles: [] };
 const agentAccess: TeamApiAgentAccess = {
   get: () => accessLevels,
   levels: () => accessLevels,
   subscribe: () => () => {},
-  set: () => Effect.die(new Error("Not used by this check.")),
-  copyAgent: () => Effect.die(new Error("Not used by this check.")),
+  set: unusedInCheck,
+  copyAgent: unusedInCheck,
 };
 
 const { MobileServerSync, SyncConfirmRefused }: ServerSyncModule = await import(
@@ -404,35 +358,12 @@ function unavailableSince(link: Link, from: Mark, name: string): boolean {
     .some((message) => message.type === "sync-unavailable" && message.collection === name);
 }
 
-async function call(
-  method: string,
-  path: string,
-  input: { token?: string; body?: unknown } = {},
-): Promise<{ status: number; body: unknown }> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    [TEAM_PROTOCOL_VERSION_HEADER]: String(TEAM_PROTOCOL_V10),
-    [TEAM_APP_VERSION_HEADER]: HOST_VERSION,
-  };
-  const lists = encodeTeamCapabilitiesV10(CAPABILITIES);
-  headers[TEAM_CAPABILITIES_HEADER] = lists.capabilities.join(",");
-  if (lists.absent.length) headers[TEAM_ABSENT_CAPABILITIES_HEADER] = lists.absent.join(",");
-  if (input.body !== undefined) headers["Content-Type"] = "application/json";
-  if (input.token) headers.Authorization = `Bearer ${input.token}`;
-  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method,
-    headers,
-    body: input.body === undefined ? null : JSON.stringify(input.body),
-  });
-  const body = await response.text();
-  return { status: response.status, body: body ? JSON.parse(body) : null };
-}
-
-async function login(): Promise<string> {
-  const response = await call("POST", TEAM_API_ROUTES.auth.login, { body: OWNER });
-  assert.equal(response.status, 200, `Sign-in returned ${response.status}.`);
-  return text(record(response.body, "login").sessionToken, "session token");
-}
+const call = createTeamApiCall({
+  port: () => port,
+  version: HOST_VERSION,
+  protocol: TEAM_PROTOCOL_V10,
+  capabilities: CAPABILITIES,
+});
 
 async function httpMessageIds(token: string, agentId: string, limit: number): Promise<string[]> {
   const response = await call("GET", `${TEAM_API_ROUTES.agent.conversationPage(agentId)}?limit=${limit}`, { token });
@@ -471,6 +402,40 @@ function versionsOf(collections: ReadonlyMap<string, readonly SeedEntry[]>): str
 }
 
 try {
+  await step("Unknown follow-up settings cannot sign a member out or revoke the saved session", async () => {
+    const { readMobileSession }: { readMobileSession: () => Promise<{ user: CentralAuthUser } | null> } = await import(
+      pathToFileURL(join(MOBILE_SRC, "features/auth/api/mobile-auth.ts")).href
+    );
+    const key = "openbot.mobile.session.v1";
+    const profile = { id: "member", email: "member@example.test", name: null, avatarUrl: null };
+    const write = (user: unknown) =>
+      storedAccount.set(
+        key,
+        JSON.stringify({ apiUrl: "https://account.example.test", sessionToken: "test-session", signIn: "email", user }),
+      );
+    const preferences = { ...defaultFollowUpPreferences("UTC"), revision: 3, enabled: false };
+    for (const followUpPreferences of [
+      { ...preferences, timezone: "Future/City" },
+      { ...preferences, topics: ["waiting", "future"] },
+      { ...preferences, future: true },
+      preferences,
+    ]) {
+      const user = { ...profile, followUpPreferences };
+      write(user);
+      const session = await readMobileSession();
+      assert.equal(session?.user.id, profile.id);
+      assert.ok(storedAccount.has(key));
+      const expected = followUpPreferences === preferences ? preferences : null;
+      assert.deepEqual(session?.user.followUpPreferences, expected);
+      assert.deepEqual(decodeCentralAuthUser(user).followUpPreferences, expected);
+    }
+    assert.deepEqual(authRequests, []);
+    write({ ...profile, id: null });
+    assert.equal(await readMobileSession(), null);
+    assert.equal(storedAccount.has(key), false);
+    assert.deepEqual(authRequests, ["DELETE"]);
+    return { supported: true, ignoredUnsupported: 3, invalidIdentityRevoked: true };
+  });
   await runCauseEffect(sidebar.initialize());
   await runCauseEffect(agentStore.initialize());
   await runCauseEffect(mailbox.initialize());
@@ -479,22 +444,171 @@ try {
   const agent = await runCauseEffect(
     agentStore.createAgent({ name: "Visible", description: "", avatarSeed: "visible", avatarHue: null }),
   );
-  const service = new AgentService({ store: agentStore, mailbox, browser: agentBrowser, sidebarLayout: sidebar });
+  const guide = await runCauseEffect(
+    agentStore.createAgent({
+      name: "OpenBot",
+      setupGuide: true,
+      description: "",
+      avatarSeed: "openbot:face:243",
+      avatarHue: null,
+    }),
+  );
+  const service = new AgentService({
+    store: agentStore,
+    mailbox,
+    browser: idleAgentBrowser,
+    sidebarLayout: sidebar,
+    followUpSources: {
+      active: () => true,
+      canChat: (_member, id) => id === agent.id,
+      canUseConnectors: () => false,
+      mailboxes: () => [],
+      githubAvailable: () => false,
+      readMail: unusedInCheck,
+      readPull: unusedInCheck,
+    },
+  });
   agents = service;
   server = new TeamApiServer({
     store: team,
     agents: service,
     mailbox,
-    browser: teamBrowser,
+    browser: idleTeamBrowser,
     sidebarLayout: sidebar,
     appVersion: HOST_VERSION,
-    createInvite: unused,
+    createInvite: unusedInCheck,
     agentAccess,
     channels: service.channels,
     hiddenAgents: service,
   });
   port = await Effect.runPromise(server.start());
-  const token = await login();
+  const token = await login(call, OWNER);
+  await step("Personal follow-ups only refresh the matching account and server on the phone", async () => {
+    const {
+      expectConnectionSnapshot,
+      syncEventQueries,
+    }: {
+      expectConnectionSnapshot: (scope: QueryScope, serverId: string) => void;
+      syncEventQueries: (queryClient: typeof client, scope: QueryScope, serverId: string, event: AgentEvent) => void;
+    } = await import(pathToFileURL(join(MOBILE_SRC, "features/workspace/model/team-events.ts")).href);
+    const scope: QueryScope = ["http://localhost", "member", 1];
+    const otherScope: QueryScope = [scope[0], "other", 2];
+    const keys = (account: QueryScope, id: string) => [...queryKeys.followUpsReady(account, id), 0];
+    const request: TeamApiRequest = async (method, path, decode, body) => {
+      const response = await call(method, path, { token, body });
+      assert.equal(response.status, 200);
+      return decode(response.body);
+    };
+    const socket = await openSocket(token);
+    const changed = Promise.withResolvers<FollowUpsEvent>();
+    try {
+      socket.addEventListener("message", (message) => {
+        const event = followUpsEvent(JSON.parse(String(message.data)));
+        if (event) changed.resolve(event);
+      });
+      const selection = await requestFollowUpServer(request);
+      const old = await requestFollowUps(request);
+      assert.deepEqual(selection, { revision: old.revision, included: true, preferences: null });
+      assert.equal(old.settings.enabled, true);
+      for (const [account, id] of [
+        [scope, SERVER],
+        [scope, "inactive"],
+        [otherScope, SERVER],
+      ] as const) {
+        client.setQueryData(keys(account, id), true);
+        client.setQueryData(queryKeys.followUps(account, id), old);
+        client.setQueryData(queryKeys.followUpServer(account, id), selection);
+      }
+      const preferences = { ...defaultFollowUpPreferences("Europe/Paris"), revision: 1, enabled: false };
+      assert.equal(await requestFollowUpStatus(request, preferences), false);
+      const event = await changed.promise;
+      assert.deepEqual(event, { type: "follow-ups-changed", alert: false, ready: false });
+      const updating = [...queryKeys.followUpsReady(scope, SERVER), 1];
+      const unavailable = [...queryKeys.followUpsReady(scope, SERVER), 2];
+      const applied = Promise.withResolvers<boolean>();
+      const saved = client.fetchQuery({ queryKey: updating, queryFn: () => applied.promise, retry: false });
+      await assert.rejects(
+        client.fetchQuery({
+          queryKey: unavailable,
+          queryFn: async () => {
+            throw new Error("Offline");
+          },
+          retry: false,
+        }),
+        /Offline/,
+      );
+      syncEventQueries(client, scope, SERVER, event);
+      assert.equal(client.getQueryState(unavailable)?.status, "error");
+      assert.equal(client.getQueryState(updating)?.fetchStatus, "fetching");
+      applied.resolve(await requestFollowUpStatus(request, preferences));
+      assert.equal(await saved, false);
+      assert.equal(
+        await client.fetchQuery({
+          queryKey: unavailable,
+          queryFn: () => requestFollowUpStatus(request, preferences),
+          retry: false,
+        }),
+        false,
+      );
+      assert.equal(client.getQueryState(unavailable)?.status, "success");
+      assert.equal(client.getQueryData(keys(scope, SERVER)), false);
+      assert.equal(client.getQueryState(queryKeys.followUps(scope, SERVER))?.isInvalidated, true);
+      assert.equal(client.getQueryState(queryKeys.followUpServer(scope, SERVER))?.isInvalidated, true);
+      client.setQueryData(queryKeys.assistance(scope, SERVER), { revision: 1 });
+      syncEventQueries(client, scope, SERVER, { type: "runtime-snapshot", snapshot: service.getRuntimeSnapshot() });
+      assert.equal(client.getQueryState(queryKeys.assistance(scope, SERVER))?.isInvalidated, true);
+      client.setQueryData(queryKeys.assistance(scope, SERVER), { revision: 2 });
+      syncEventQueries(client, scope, SERVER, { type: "runtime-snapshot", snapshot: service.getRuntimeSnapshot() });
+      assert.equal(client.getQueryState(queryKeys.assistance(scope, SERVER))?.isInvalidated, false);
+      expectConnectionSnapshot(scope, SERVER);
+      assert.equal(client.getQueryState(queryKeys.assistance(scope, SERVER))?.isInvalidated, true);
+      client.setQueryData(queryKeys.assistance(scope, SERVER), { revision: 3 });
+      syncEventQueries(client, scope, SERVER, { type: "runtime-snapshot", snapshot: service.getRuntimeSnapshot() });
+      assert.equal(client.getQueryState(queryKeys.assistance(scope, SERVER))?.isInvalidated, true);
+      syncEventQueries(client, scope, SERVER, { type: "agent-access-changed", revision: 1 });
+      assert.equal(client.getQueryData(queryKeys.followUps(scope, SERVER)), undefined);
+      assert.equal(client.getQueryData(queryKeys.followUpServer(scope, SERVER)), undefined);
+      assert.equal(client.getQueryData(keys(scope, SERVER)), undefined);
+      for (const [account, id] of [
+        [scope, "inactive"],
+        [otherScope, SERVER],
+      ] as const) {
+        assert.equal(client.getQueryData(keys(account, id)), true);
+        assert.equal(client.getQueryState(queryKeys.followUps(account, id))?.isInvalidated, false);
+        assert.equal(client.getQueryState(queryKeys.followUpServer(account, id))?.isInvalidated, false);
+      }
+      const latest = await requestFollowUps(request);
+      assert.deepEqual(latest.preferences, preferences);
+      assert.equal(latest.settings.enabled, false);
+      const single = { ...withFollowUpTopic(preferences, "goal", true), revision: 2 };
+      await requestFollowUpStatus(request, single);
+      await requestFollowUpStatus(request, preferences);
+      const resumed = await requestFollowUps(request);
+      assert.deepEqual(resumed.settings.topics, ["goal"]);
+      assert.equal(resumed.settings.enabled, true);
+      const paused = { ...withFollowUpTopic(single, "goal", false), revision: 3 };
+      await requestFollowUpStatus(request, paused);
+      const last = await requestFollowUps(request);
+      assert.equal(last.settings.enabled, false);
+      assert.deepEqual(last.settings.topics, ["goal"]);
+      await requestFollowUpStatus(request, { ...paused, revision: 4, enabled: true });
+      const final = await requestFollowUps(request);
+      assert.equal(final.settings.enabled, true);
+      assert.deepEqual(final.settings.topics, ["goal"]);
+      const excluded = await requestFollowUpServer(request, { revision: final.revision, included: false });
+      assert.equal(excluded.included, false);
+      assert.equal((await requestFollowUps(request)).settings.enabled, false);
+      assert.equal(
+        (await requestFollowUpServer(request, { revision: excluded.revision, included: true })).included,
+        true,
+      );
+      assert.deepEqual((await requestFollowUps(request)).settings, final.settings);
+      return { ready: event.ready, privateEvent: true, changedServers: 1, selectionRestored: true };
+    } finally {
+      socket.close();
+      client.clear();
+    }
+  });
 
   const writeAgentMessages = (changedMessages: ConversationMessage[]) => {
     const threadId = agentStore.ensureThreadIdNow(agent.id);
@@ -585,7 +699,7 @@ try {
   await step(
     "fast reconnect: the client resubscribes before the confirm ends; the same capabilities keep the handles",
     async () => {
-      const confirmed = deferred<readonly string[]>();
+      const confirmed = Promise.withResolvers<readonly string[]>();
       const agentsHandle = agentsBinding.current();
       const channelsHandle = channelsBinding.current();
       assert.ok(agentsHandle && channelsHandle, "The handles are missing before the reconnect.");
@@ -691,7 +805,7 @@ try {
   );
 
   await step("transport reset: the client confirms before it resubscribes", async () => {
-    const confirmed = deferred<readonly string[]>();
+    const confirmed = Promise.withResolvers<readonly string[]>();
     const before = mark(link);
     mobile.transportReset(SERVER);
     await link.reconnect(() => {
@@ -791,6 +905,35 @@ try {
     assert.equal(logs.page(SERVER, "missing-agent"), undefined);
     release();
     return { unavailable: true };
+  });
+
+  await step("The phone keeps protection only on the setup agent in its saved list", async () => {
+    const records: {
+      decodeAgent(value: unknown): unknown;
+      projectAgent(serverId: string, agent: unknown, color: null): { setupGuide?: true; title: string };
+    } = await import(pathToFileURL(join(MOBILE_SRC, "features/workspace/model/workspace-records.ts")).href);
+    const rows = mobile.collectionVersions(SERVER).get(agentsName);
+    const read = (id: string) =>
+      records.projectAgent(SERVER, records.decodeAgent(rows?.find((row) => row.key === id)?.value), null);
+    const saved = read(guide.id);
+    assert.equal(saved.setupGuide, true);
+    assert.equal(saved.title, "");
+    assert.equal(read(agent.id).setupGuide, undefined);
+    return { setupGuide: saved.setupGuide, title: saved.title };
+  });
+
+  await step("removed agent: the phone keeps only the saved logs of the agents that the server still has", async () => {
+    const checkpoint = mobile.logCheckpoints(SERVER).get(agentLog);
+    assert.ok(checkpoint, "The first client has no checkpoint to save.");
+    const saved = new MobileServerSync(confirm);
+    syncs.push(saved);
+    const removedLog = syncName(AGENT_MESSAGES_SYNC_LOG.name, "removed-agent");
+    const channelLog = syncName(CHANNEL_MESSAGES_SYNC_LOG.name, "channel");
+    for (const name of [agentLog, removedLog, channelLog]) saved.seedLog(SERVER, name, checkpoint);
+    saved.retainLogs(SERVER, AGENT_MESSAGES_SYNC_LOG, new Set([agent.id]));
+    const kept = [...saved.logCheckpoints(SERVER).keys()].sort();
+    assert.deepEqual(kept, [agentLog, channelLog].sort());
+    return { kept: kept.length };
   });
 
   await step("cold start: a new MobileServerSync resumes from the saved versions and checkpoint", async () => {

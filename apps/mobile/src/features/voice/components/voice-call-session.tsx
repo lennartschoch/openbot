@@ -1,19 +1,24 @@
 import type { AgentProviderRef } from "@openbot/contracts/agent-providers";
 import type { AgentHandoffEvent, ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useToast } from "heroui-native";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAndroidAssistantActive } from "@/features/assistant/android-assistant-native";
 import { sanitizeVoiceTextForPasscode } from "@/features/assistant/model/assistant-settings";
 import { useCarPlayConnected } from "@/features/car-play/car-play-native";
 import { useChannel } from "@/features/channels/components/use-channels";
 import { channelRecipient } from "@/features/channels/model/channel-draft";
+import { useGeminiLiveConversation } from "@/features/chat/components/use-gemini-live-conversation";
 import { useGptLiveConversation } from "@/features/chat/components/use-gpt-live-conversation";
 import {
   type LiveChannel,
   type LiveConversation,
   useLiveConversation,
 } from "@/features/chat/components/use-live-conversation";
+import { takesDictationLanguage, useActiveRecognition } from "@/features/chat/components/use-voice-dictation";
 import { useOutbox } from "@/features/chat/context/outbox-context";
+import { appendComposerDraft } from "@/features/chat/model/composer-drafts";
+import type { SpokenWordsChat } from "@/features/chat/model/gpt-live-words";
 import { type OutboxMessage, type OutboxTarget, outboxTargetKey } from "@/features/chat/model/outbox";
 import {
   useMobileWorkspaceReader,
@@ -22,13 +27,17 @@ import {
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { showsOnline } from "@/features/workspace/model/server-status";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
+import { currentText } from "@/shared/lib/text";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
+import { geminiLivePort } from "../model/gemini-live-port";
+import { offerLiveVoiceLanguage } from "../model/live-voice-language-notice";
 import { replyVoiceReady } from "../model/reply-voice";
-import { showReplyVoiceMissing } from "../model/reply-voice-missing";
+import { replyVoiceMissingText, showReplyVoiceMissing } from "../model/reply-voice-missing";
+import { spokenLanguages } from "../model/spoken-languages";
 import {
   beginVoiceCall,
   closeVoiceCall,
-  markGptLiveMissing,
+  markLiveVoiceMissing,
   publishVoiceCall,
   publishVoiceCallDisplay,
   switchVoiceCall,
@@ -39,6 +48,7 @@ import {
   voiceCallRunsInBackground,
 } from "../model/voice-call";
 import { useVoiceSettings } from "../model/voice-settings";
+import { showWatchVoiceNotice, useWatchAudio } from "../model/watch-audio";
 
 const START_WAIT_MS = 4_000;
 const NO_MESSAGES: readonly ConversationMessage[] = [];
@@ -53,6 +63,7 @@ interface CallSource {
   provider: AgentProviderRef | undefined;
   send: (text: string) => OutboxMessage | null;
   display: VoiceCallDisplay;
+  agentName: string;
   onHandoff?: (event: AgentHandoffEvent) => void;
 }
 
@@ -149,6 +160,7 @@ function AgentVoiceCall({ request }: { request: VoiceCallRequest }) {
         send,
         display,
         onHandoff,
+        agentName: name,
       }}
     />
   );
@@ -198,6 +210,7 @@ function ChannelVoiceCall({ request }: { request: VoiceCallRequest }) {
         provider: undefined,
         send,
         display,
+        agentName: agent?.name ?? "",
       }}
     />
   );
@@ -210,11 +223,9 @@ interface RunnerProps {
 }
 
 function VoiceCallRunner(props: RunnerProps) {
-  return props.request.mode === "gpt" && props.request.target.kind === "agent" ? (
-    <GptVoiceCall {...props} />
-  ) : (
-    <PhoneVoiceCall {...props} />
-  );
+  const mode = props.request.target.kind === "agent" ? props.request.mode : "phone";
+  if (mode === "gpt") return <GptVoiceCall {...props} />;
+  return mode === "gemini" ? <GeminiVoiceCall {...props} /> : <PhoneVoiceCall {...props} />;
 }
 
 function useCallOutbox(key: string): readonly OutboxMessage[] {
@@ -230,12 +241,56 @@ function useCallOutbox(key: string): readonly OutboxMessage[] {
 
 function useCallForeground(): boolean {
   const car = useCarPlayConnected();
+  const watch = useWatchAudio();
   const assistant = useAndroidAssistantActive();
-  return useAppForeground() || voiceCallRunsInBackground || car || assistant;
+  return useAppForeground() || voiceCallRunsInBackground || car || watch || assistant;
+}
+
+function useKeepWords(serverId: string, agentId: string): (words: string) => void {
+  const workspace = useMobileWorkspaceReader();
+  const { toast } = useToast();
+  return (words) => {
+    if (!workspace().servers.some((server) => server.id === serverId)) return;
+    appendComposerDraft({ kind: "agent", serverId, id: agentId }, words);
+    toast.show({ label: currentText().t("mobile.chat.liveVoice.wordsKept") });
+  };
+}
+
+function usePhoneVoiceInstead(request: VoiceCallRequest): (missingOnServer: boolean) => void {
+  return (missingOnServer) => {
+    if (missingOnServer) markLiveVoiceMissing(request.target.serverId);
+    const current = useVoiceCall.getState().request;
+    if (request.owner && (!request.owner.canResume() || (current && current.id !== request.id))) return;
+    if (replyVoiceReady()) beginVoiceCall(request.target, "phone", request);
+    else if (request.audio !== "watch") showReplyVoiceMissing();
+    else {
+      showWatchVoiceNotice(replyVoiceMissingText());
+      closeVoiceCall(request.id);
+    }
+  };
 }
 
 function useShownHere(key: string): boolean {
   return useVoiceCall((state) => state.shown.includes(key));
+}
+
+function useCallChat(serverId: string, agentId: string): SpokenWordsChat {
+  const workspace = useMobileWorkspaceReader();
+  const conversationStore = useMobileWorkspaceSelector((current) => current.conversationStore);
+  return useMemo(
+    () => ({
+      read: () => conversationStore.get(agentId),
+      watch: (listener) => {
+        const unsubscribe = conversationStore.subscribe(agentId, listener);
+        const release = workspace().syncCollections.conversationLogs.retain(serverId, agentId);
+        return () => {
+          unsubscribe();
+          release();
+        };
+      },
+    }),
+    [workspace, conversationStore, serverId, agentId],
+  );
 }
 
 function GptVoiceCall({ request, online, source }: RunnerProps) {
@@ -243,24 +298,67 @@ function GptVoiceCall({ request, online, source }: RunnerProps) {
   const foreground = useCallForeground();
   const shown = useShownHere(request.key);
   const voice = useVoiceSettings((state) => state.gptLiveVoice);
+  const model = useVoiceSettings((state) => state.gptLiveModel);
+  const recognition = useActiveRecognition();
   const { serverId, id: agentId } = request.target;
+  const keepWords = useKeepWords(serverId, agentId);
+  const onPhoneVoice = usePhoneVoiceInstead(request);
+  const car = useCarPlayConnected();
+  const languages = () => spokenLanguages(takesDictationLanguage(recognition));
+  const chat = useCallChat(serverId, agentId);
   const live = useGptLiveConversation({
     active: true,
+    watch: request.audio === "watch",
     enabled: true,
     online,
     focused: true,
     foreground,
     endsOnBack: shown,
     agentId,
+    agentName: source.agentName,
     voice,
+    model,
     serverId,
-    startSession: (input) => workspace().startLiveVoice(input, serverId),
+    startSession: (input) => workspace().startLiveVoice({ ...input, languages: languages() }, serverId),
     stopSession: (sessionId) => workspace().stopLiveVoice(sessionId, serverId),
-    onPhoneVoice: () => {
-      markGptLiveMissing(serverId);
-      if (replyVoiceReady()) beginVoiceCall(request.target, "phone");
-      else showReplyVoiceMissing();
+    chat,
+    hostKeepsWords: () => workspace().hostKeepsLiveVoiceWords(serverId),
+    keepWords,
+    canOpenProviders: () => !request.owner && workspace().canManageProviders(serverId),
+    onPhoneVoice,
+    onHeardCallEnd: () => {
+      if (request.owner || car || request.audio === "watch" || !workspace().canGiveLiveVoiceLanguages(serverId)) return;
+      if (languages().length === 0) offerLiveVoiceLanguage();
     },
+  });
+  useCallLifecycle(request, live, source.display);
+  return null;
+}
+
+function GeminiVoiceCall({ request, online, source }: RunnerProps) {
+  const workspace = useMobileWorkspaceReader();
+  const foreground = useCallForeground();
+  const shown = useShownHere(request.key);
+  const { serverId, id: agentId } = request.target;
+  const keepWords = useKeepWords(serverId, agentId);
+  const onPhoneVoice = usePhoneVoiceInstead(request);
+  const recognition = useActiveRecognition();
+  const usesDictationLanguage = useRef(false);
+  usesDictationLanguage.current = takesDictationLanguage(recognition);
+  const [port] = useState(() =>
+    geminiLivePort(serverId, workspace, () => spokenLanguages(usesDictationLanguage.current)),
+  );
+  const live = useGeminiLiveConversation({
+    online,
+    foreground,
+    background: voiceCallRunsInBackground || request.audio === "watch",
+    endsOnBack: shown,
+    agentId,
+    agentName: source.agentName,
+    serverId,
+    port,
+    keepWords,
+    onPhoneVoice,
   });
   useCallLifecycle(request, live, source.display);
   return null;
@@ -290,13 +388,15 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
     online,
     focused: true,
     foreground,
-    background: voiceCallRunsInBackground || car || assistant,
+    background: voiceCallRunsInBackground || car || request.audio === "watch" || assistant,
     endsOnBack: shown,
     conversation: source.conversation,
+    agentName: source.agentName,
     provider: source.provider,
     channel: source.channel,
     deliveries: source.deliveries,
     outboxMessages,
+    agent: request.target.kind === "agent" ? { serverId, agentId: id } : null,
     send: source.send,
     resolveMessageId,
     prepareText: sanitizeVoiceTextForPasscode,

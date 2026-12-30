@@ -11,8 +11,10 @@ export const messages = {
   "error.app.remoteIdentityUnavailable": "هوية المضيف البعيد غير متاحة.",
   "error.app.iceServersMissing": "لم يقدّم Remote Signal خوادم ICE بعد.",
   "error.app.finishLocalTest": "أكمل الاختبار المحلي قبل تبديل الشاشات.",
-  "error.app.serverUrlInvalid": "يجب أن يكون عنوان URL لخدمة الحسابات https: أو http: على هذا الحاسوب.",
-  "error.app.serverUrlSignalInvalid": "يجب أن يكون عنوان Signal عنوان wss: بدون اسم مستخدم أو كلمة مرور.",
   "error.app.windowBlockedBySecuritySoftware":
     "من المحتمل أن برنامج الحماية على هذا الكمبيوتر أوقف نافذة OpenBot. في برنامج الحماية، مثل Kaspersky، أضف OpenBot.exe كتطبيق موثوق. ثم شغّل OpenBot مرة أخرى.",
+  "error.app.fileWindowUnavailable":
+    "لا يستطيع OpenBot فتح نافذة ملفات، لأن سطح مكتب Linux هذا لا يستطيع تحميل الصور لها. ثبّت bubblewrap أو أصلحه، وثبّت بوابة سطح مكتب فيها منتقي ملفات، مثل xdg-desktop-portal-gtk. ثم أعد تشغيل OpenBot.",
+  "error.app.serverUrlInvalid": "يجب أن يكون عنوان URL لخدمة الحسابات https: أو http: على هذا الحاسوب.",
+  "error.app.serverUrlSignalInvalid": "يجب أن يكون عنوان Signal عنوان wss: بدون اسم مستخدم أو كلمة مرور.",
 } as const satisfies PartialTranslation<typeof source>;

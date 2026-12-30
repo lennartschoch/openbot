@@ -1,4 +1,4 @@
-import type { TeamMemberSummary } from "@openbot/contracts/ipc";
+import { EMAIL_MICROSOFT_SIGN_IN, type TeamMemberSummary } from "@openbot/contracts/ipc";
 import { Toaster } from "@openbot/ui";
 import { EmailRulesDialog } from "@openbot/ui/features/email/EmailRules";
 import { createEmailView } from "@openbot/ui/features/email/email-state";
@@ -6,7 +6,7 @@ import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { EmailScreen } from "../src/features/email/EmailScreen";
 import { createEmailController } from "../src/features/email/email-controller";
-import { desktopEmailHost } from "../src/features/email/email-port";
+import { desktopEmailHost, type EmailLinkTarget } from "../src/features/email/email-port";
 import { createRemoteChatContent, RemoteChatContentProvider } from "../src/features/servers/remote-chat-content";
 import { PlatformProvider } from "../src/platform";
 import { STORY_MODELS } from "../src/preview/fixtures";
@@ -17,11 +17,17 @@ import {
   mockEmailTwoAccounts,
   mockEmailWithoutNames,
 } from "../src/preview/mock-email";
-import { createMockOpenBot } from "./mock-openbot";
+import { useMockOpenBot } from "./use-mock-openbot";
 
 const MEMBER_AVATAR = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#f3c9a8"/><circle cx="32" cy="26" r="12" fill="#7a4a2e"/><path d="M10 64c2-14 11-22 22-22s20 8 22 22z" fill="#2f6f73"/></svg>',
 )}`;
+
+const STORY_LINK_TARGET: EmailLinkTarget = {
+  serverId: "story-server",
+  webOrigin: "https://openbot.run",
+  copy: async () => undefined,
+};
 
 function storyPeople(): TeamMemberSummary[] {
   return [
@@ -39,16 +45,10 @@ function storyPeople(): TeamMemberSummary[] {
 }
 
 function EmailStory(props: { seed: MockEmailSeed; canManage?: boolean }) {
-  const previousApi = window.openbot;
-  const mock = createMockOpenBot({ email: props.seed });
-  window.openbot = mock.api;
+  const mock = useMockOpenBot({ email: props.seed });
   const remoteContent = createRemoteChatContent(mock.api.hostAdmin);
   const people = storyPeople();
-  onCleanup(() => {
-    remoteContent.dispose();
-    mock.dispose();
-    window.openbot = previousApi;
-  });
+  onCleanup(() => remoteContent.dispose());
   const canManage = props.canManage !== false;
   return (
     <PlatformProvider>
@@ -60,13 +60,21 @@ function EmailStory(props: { seed: MockEmailSeed; canManage?: boolean }) {
             multiAccount={() => true}
             templates={() => true}
             canReorder={() => true}
-            features={() => ({ suggest: true, files: true, signatureCards: true, domainRules: true, bcc: true })}
+            features={() => ({
+              suggest: true,
+              files: true,
+              signatureCards: true,
+              domainRules: true,
+              bcc: true,
+              links: true,
+            })}
             drafts={() => true}
             serverId="local"
             dictation={{}}
             models={() => STORY_MODELS}
             sendShortcut="enter"
             people={() => people}
+            linkTarget={() => STORY_LINK_TARGET}
           />
         </div>
       </RemoteChatContentProvider>
@@ -76,13 +84,7 @@ function EmailStory(props: { seed: MockEmailSeed; canManage?: boolean }) {
 }
 
 function RulesStory(props: { domainRules: boolean }) {
-  const previousApi = window.openbot;
-  const mock = createMockOpenBot({ email: mockEmailDemo() });
-  window.openbot = mock.api;
-  onCleanup(() => {
-    mock.dispose();
-    window.openbot = previousApi;
-  });
+  useMockOpenBot({ email: mockEmailDemo() });
   const domainRules = props.domainRules;
   const model = createEmailController(
     desktopEmailHost("local"),
@@ -93,8 +95,9 @@ function RulesStory(props: { domainRules: boolean }) {
       drafts: () => true,
       templates: () => true,
     },
-    () => ({ suggest: true, files: true, signatureCards: true, domainRules, bcc: true }),
+    () => ({ suggest: true, files: true, signatureCards: true, domainRules, bcc: true, links: true }),
     "local",
+    () => STORY_LINK_TARGET,
   );
   const view = createEmailView(model);
   return (
@@ -152,5 +155,16 @@ function syncSeed(): MockEmailSeed {
 export const SyncStatus: Story = { render: () => <EmailStory seed={syncSeed()} /> };
 export const Rules: Story = { render: () => <RulesStory domainRules /> };
 export const RulesOnOlderServer: Story = { render: () => <RulesStory domainRules={false} /> };
+function signInEndedSeed(): MockEmailSeed {
+  const demo = mockEmailTwoAccounts();
+  const accounts = (demo.accounts ?? []).map((account, index) =>
+    index === 0
+      ? { ...account, state: "error" as const, errorCode: "oauth-only" as const, signIn: EMAIL_MICROSOFT_SIGN_IN }
+      : account,
+  );
+  return { ...demo, accounts };
+}
+
+export const SignInEnded: Story = { render: () => <EmailStory seed={signInEndedSeed()} /> };
 export const Connect: Story = { render: () => <EmailStory seed={{}} /> };
 export const MemberWithoutAccount: Story = { render: () => <EmailStory seed={{}} canManage={false} /> };
